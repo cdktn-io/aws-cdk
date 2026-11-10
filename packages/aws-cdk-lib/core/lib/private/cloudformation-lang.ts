@@ -164,7 +164,7 @@ function fnJoinConcat(parts: any[]) {
  *    ------ tokenAwareStringify ------->
  *       '{ "' ++ { Ref: Resource } ++ '": "SomeValue" }'
  */
-function tokenAwareStringify(root: any, space: number, ctx: IResolveContext) {
+export function tokenAwareStringify(root: any, space: number, ctx: IResolveContext) {
   let indent = 0;
 
   const ret = new Array<Segment>();
