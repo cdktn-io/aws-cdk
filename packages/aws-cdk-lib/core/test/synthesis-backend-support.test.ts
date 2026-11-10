@@ -74,6 +74,21 @@ describe('SynthesisBackendSupportBeta1.missingContext', () => {
     expect(missing[0]).toMatchObject({ provider: 'availability-zones', props: { account: '123456789012', region: 'us-east-1' } });
   });
 
+  test('changing the returned list or its entries does not change the manifest', () => {
+    const app = new App();
+    const stack = new Stack(app, 'Stack', { env: { account: '123456789012', region: 'us-east-1' } });
+    void stack.availabilityZones;
+
+    const missing = SynthesisBackendSupportBeta1.missingContext(stack);
+    (missing[0].props as any).region = 'changed';
+    (missing[0] as any).key = 'changed';
+    missing.pop();
+
+    expect(app.synth().manifest.missing).toEqual([
+      expect.objectContaining({ key: expect.stringContaining('us-east-1'), props: expect.objectContaining({ region: 'us-east-1' }) }),
+    ]);
+  });
+
   test('is empty for a stack without lookups', () => {
     expect(SynthesisBackendSupportBeta1.missingContext(new Stack(new App(), 'Stack'))).toEqual([]);
   });

@@ -243,12 +243,14 @@ export class SynthesisBackendSupportBeta1 {
   }
 
   /**
-   * Context lookups reported by this stack (a copy).
+   * Context lookups reported by this stack (a deep copy: changing it does not change the stack's
+   * own list or the cloud assembly manifest).
    *
    * Complete only at `synthesize(session)` time, after construction and Aspects.
    */
   public static missingContext(stack: Stack): cloud_assembly_schema.MissingContext[] {
-    return [...(stack as any)._missingContext];
+    // Entries are plain JSON (they are written to manifest.json as is), so a JSON copy is exact.
+    return JSON.parse(JSON.stringify((stack as any)._missingContext));
   }
 
   private constructor() {
