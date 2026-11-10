@@ -160,16 +160,17 @@ export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBet
     }
     const logicalId = (reference.target as CfnElement).logicalId;
     const attribute = reference.attribute;
-    switch (reference.rendering) {
-      case ReferenceRenderingBeta1.FN_SUB:
-        return '${' + logicalId + (attribute === 'Ref' ? '' : `.${attribute}`) + '}';
-      case ReferenceRenderingBeta1.GET_ATT_STRING:
-        return { 'Fn::GetAtt': `${logicalId}.${attribute}` };
-      default:
-        return attribute === 'Ref'
-          ? { Ref: logicalId }
-          : { 'Fn::GetAtt': [logicalId, attribute] };
+    if (reference.rendering === ReferenceRenderingBeta1.FN_SUB) {
+      return '${' + logicalId + (attribute === 'Ref' ? '' : `.${attribute}`) + '}';
     }
+    if (attribute === 'Ref') {
+      return { Ref: logicalId };
+    }
+    return {
+      'Fn::GetAtt': reference.rendering === ReferenceRenderingBeta1.GET_ATT_STRING
+        ? `${logicalId}.${attribute}`
+        : [logicalId, attribute],
+    };
   }
 
   public resolveIntrinsic(name: string, args: any, _context: IResolveContext): any {

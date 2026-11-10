@@ -68,7 +68,7 @@ describe('backendOf', () => {
     expect(backendOf(other)).toBe(CLOUDFORMATION_BACKEND);
   });
 
-  test('a stage between a construct and a backend-carrying stack stops the walk', () => {
+  test('a stage nested in a backend-carrying stack does not inherit its backend', () => {
     const app = new App();
     const outer = new Stack(app, 'Outer');
     useBackend(outer, new RecordingBackend());
@@ -77,7 +77,7 @@ describe('backendOf', () => {
     expect(backendOf(stage)).toBe(CLOUDFORMATION_BACKEND);
   });
 
-  test('resolving with an App as scope keeps working with a plain resolver', () => {
+  test('resolving with an App as scope keeps working with a plain resolver (guards slices 3 and 4 once H2/H3 land)', () => {
     const app = new App();
 
     const resolved = Tokenization.resolve(Fn.join('-', ['a', Aws.REGION]), {
@@ -170,13 +170,28 @@ describe('same-stack references', () => {
     ]);
   });
 
-  test('the CloudFormation default renders every form exactly as before', () => {
+  const FORMS: Array<[string, string, ReferenceRendering | undefined]> = [];
+  for (const attribute of ['Ref', 'Arn']) {
+    for (const rendering of [undefined, ReferenceRendering.FN_SUB, ReferenceRendering.GET_ATT_STRING]) {
+      FORMS.push([`${attribute}/${rendering === undefined ? 'none' : ReferenceRendering[rendering]}`, attribute, rendering]);
+    }
+  }
+
+  test.each(FORMS)('the CloudFormation default renders %s exactly as the value baked at creation', (_name, attribute, rendering) => {
+    const { stack, resource } = setup();
+    const ref = CfnReference.for(resource, attribute, rendering);
+
+    expect(stack.resolve(ref)).toEqual(stack.resolve(ref.value));
+  });
+
+  test('the CloudFormation default renders the known answers', () => {
     const { stack, resource } = setup();
 
     expect(stack.resolve([
       resource.ref,
       resource.getAtt('Arn'),
       CfnReference.for(resource, 'Arn', ReferenceRendering.GET_ATT_STRING),
+      CfnReference.for(resource, 'Ref', ReferenceRendering.GET_ATT_STRING),
       CfnReference.for(resource, 'Arn', ReferenceRendering.FN_SUB),
       CfnReference.for(resource, 'Ref', ReferenceRendering.FN_SUB),
       new ScopedAws(stack).region,
@@ -184,6 +199,7 @@ describe('same-stack references', () => {
       { Ref: 'Res' },
       { 'Fn::GetAtt': ['Res', 'Arn'] },
       { 'Fn::GetAtt': 'Res.Arn' },
+      { Ref: 'Res' },
       '${Res.Arn}',
       '${Res}',
       { Ref: 'AWS::Region' },
