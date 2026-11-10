@@ -171,7 +171,7 @@ describe('same-stack references', () => {
   });
 
   const FORMS: Array<[string, string, ReferenceRendering | undefined]> = [];
-  for (const attribute of ['Ref', 'Arn']) {
+  for (const attribute of ['Ref', 'Arn', '']) {
     for (const rendering of [undefined, ReferenceRendering.FN_SUB, ReferenceRendering.GET_ATT_STRING]) {
       FORMS.push([`${attribute}/${rendering === undefined ? 'none' : ReferenceRendering[rendering]}`, attribute, rendering]);
     }
