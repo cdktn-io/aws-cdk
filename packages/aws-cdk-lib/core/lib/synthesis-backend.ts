@@ -116,8 +116,18 @@ export interface ISynthesisBackendBeta1 {
   readonly stackSynthesizer?: IReusableStackSynthesizer;
 
   /**
-   * Same-stack reference (CfnReference, incl. ScopedAws pseudo references). Cross-stack references
-   * never reach this method: their prepare-phase replacement token is resolved instead.
+   * A reference to a CfnElement attribute or a scoped pseudo parameter (CfnReference, incl. ScopedAws).
+   *
+   * In the final resolve (`context.preparing` false) the target is always in the resolving stack:
+   * a cross-stack reference resolves to the replacement token that the prepare phase assigned
+   * instead (`Fn::ImportValue` or `Fn::GetStackOutput` through `resolveIntrinsic`, or a reference to
+   * a nested-stack parameter or output in the resolving stack).
+   *
+   * During the prepare phase (`context.preparing` true), before replacement tokens exist, a
+   * cross-stack reference does reach this method with a target in another stack; core uses that
+   * result only to find tokens and then discards it. A backend must tolerate such a call (return a
+   * carrier) or reject it (throw, since v1 supports no cross-stack references). Either way it must
+   * stay pure: no side effects, nothing recorded or cached (contract C1).
    */
   resolveReference(reference: ReferenceTargetBeta1, context: IResolveContext): any;
 
