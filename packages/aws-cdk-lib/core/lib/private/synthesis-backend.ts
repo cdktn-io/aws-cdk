@@ -18,6 +18,7 @@ export const STACK_BACKEND = Symbol.for('@aws-cdk/core.Stack.synthesisBackend');
  *
  * Walks up from the scope and stops at the first Stack (whose own selection, possibly undefined,
  * is the answer) or at a Stage, so that a nested Stage does not inherit from a Stack above it.
+ * Anything without a `node` (resolve scopes are not type-checked at runtime) ends the walk.
  */
 export function enclosingStackBackend(scope: IConstruct): ISynthesisBackendBeta1 | undefined {
   let current: IConstruct | undefined = scope;
@@ -28,7 +29,7 @@ export function enclosingStackBackend(scope: IConstruct): ISynthesisBackendBeta1
     if (STAGE_TYPE.isMarked(current)) {
       return undefined;
     }
-    current = current.node.scope;
+    current = current.node?.scope;
   }
   return undefined;
 }
@@ -36,19 +37,9 @@ export function enclosingStackBackend(scope: IConstruct): ISynthesisBackendBeta1
 /**
  * The backend that applies to resolving in the given scope.
  *
- * Never throws: `Tokenization.resolve` accepts any construct as scope, including Stages and
- * the root, where there is no Stack and the CloudFormation backend applies.
+ * Never throws: `Tokenization.resolve` accepts any scope, including Stages, the root and objects
+ * that are not constructs at all, where there is no Stack and the CloudFormation backend applies.
  */
 export function backendOf(scope: IConstruct): ISynthesisBackendBeta1 {
-  let current: IConstruct | undefined = scope;
-  while (current) {
-    if (STACK_TYPE.isMarked(current)) {
-      return (current as any)[STACK_BACKEND] ?? CLOUDFORMATION_BACKEND;
-    }
-    if (STAGE_TYPE.isMarked(current)) {
-      return CLOUDFORMATION_BACKEND;
-    }
-    current = current.node.scope;
-  }
-  return CLOUDFORMATION_BACKEND;
+  return enclosingStackBackend(scope) ?? CLOUDFORMATION_BACKEND;
 }

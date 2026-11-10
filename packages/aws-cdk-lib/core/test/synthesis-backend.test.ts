@@ -9,6 +9,7 @@ describe('resolving outside a stack', () => {
   const scopes: Array<[string, () => any]> = [
     ['an App', () => new App()],
     ['a Stage', () => new Stage(new App(), 'Stage')],
+    ['an object that is not a construct', () => ({})],
   ];
 
   test.each(scopes)('with %s as scope, intrinsics, pseudo parameters, conditions and toJsonString render as CloudFormation', (_name, scope) => {
