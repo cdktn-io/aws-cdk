@@ -181,7 +181,7 @@ describe('same-stack references', () => {
     const { stack, resource } = setup();
     const ref = CfnReference.for(resource, attribute, rendering);
 
-    expect(stack.resolve(ref)).toEqual(stack.resolve(ref.value));
+    expect(stack.resolve(ref)).toEqual(stack.resolve((ref as any).value));
   });
 
   test('the CloudFormation default renders the known answers', () => {
