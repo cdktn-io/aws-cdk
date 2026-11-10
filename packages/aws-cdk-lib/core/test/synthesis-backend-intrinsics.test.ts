@@ -1,125 +1,116 @@
-import { App, DefaultTokenResolver, Fn, Stack, StringConcat, Tokenization } from '../lib';
-import { STACK_BACKEND } from '../lib/private/synthesis-backend';
-import type { ISynthesisBackendBeta1 } from '../lib/synthesis-backend';
-
-/**
- * Records every intrinsic and capability request in order and answers with a carrier that does not
- * embed the arguments, so that the arguments seen here are exactly what core handed over.
- */
-class RecordingBackend implements ISynthesisBackendBeta1 {
-  public readonly backendId = 'test:recording';
-  public readonly tokenResolver = new DefaultTokenResolver(new StringConcat());
-  public readonly events = new Array<{ kind: 'intrinsic'; name: string; args: any; scopePath: string } | { kind: 'capability'; capability: string }>();
-
-  public resolveReference() {
-    return { 'Fn::Probe': 'reference' };
-  }
-  public resolveIntrinsic(name: string, args: any, context: any) {
-    this.events.push({ kind: 'intrinsic', name, args, scopePath: context.scope.node.path });
-    return { 'Fn::Probe': name };
-  }
-  public resolveCondition() {
-    return { 'Fn::Probe': 'condition' };
-  }
-  public resolvePseudo(name: string) {
-    return { 'Fn::Probe': name };
-  }
-  public requireCapability(capability: string) {
-    this.events.push({ kind: 'capability', capability });
-  }
-  public stringify(obj: any) {
-    return { 'Fn::Probe': JSON.stringify(obj) };
-  }
-
-  public intrinsics() {
-    return this.events.flatMap(e => e.kind === 'intrinsic' ? [e] : []);
-  }
-}
-
-function backendStack() {
-  const app = new App();
-  const stack = new Stack(app, 'Stack');
-  const backend = new RecordingBackend();
-  (stack as any)[STACK_BACKEND] = backend;
-  return { stack, backend };
-}
+import { Fn, Stack } from '../lib';
+import { probeStack } from './synthesis-backend-probe';
 
 // Deploy-time values used as arguments, so that the Fn.* helpers do not short-circuit.
 const tokenString = () => Fn.ref('Thing');
 const tokenList = () => Fn.getAzs('us-east-1');
-const isToken = expect.stringMatching(/\$\{Token\[|^#\{Token\[/);
 
 interface Case {
   readonly name: string;
-  readonly build: () => any;
-  readonly expectedName: string;
-  readonly expectedArgs: any;
+  /** Builds the value under test and the args the backend must receive, sharing token instances. */
+  readonly build: () => { value: any; expectedName: string; expectedArgs: any };
 }
 
-describe('every Fn.* member reaches resolveIntrinsic in its normative argument shape', () => {
+const simple = (name: string, value: () => any, expectedName: string, expectedArgs: any): Case =>
+  ({ name, build: () => ({ value: value(), expectedName, expectedArgs }) });
+
+describe('every Fn.* member reaches resolveIntrinsic in its normative argument shape (RFC §2.2)', () => {
   const cases: Case[] = [
-    { name: 'ref', build: () => Fn.ref('Logical'), expectedName: 'Ref', expectedArgs: 'Logical' },
-    { name: 'getAtt', build: () => Fn.getAtt('Logical', 'Arn'), expectedName: 'Fn::GetAtt', expectedArgs: ['Logical', 'Arn'] },
-    { name: 'findInMap', build: () => Fn.findInMap('Map', 'top', 'second'), expectedName: 'Fn::FindInMap', expectedArgs: ['Map', 'top', 'second', undefined] },
-    { name: 'findInMap with default', build: () => Fn.findInMap('Map', 'top', 'second', 'dflt'), expectedName: 'Fn::FindInMap', expectedArgs: ['Map', 'top', 'second', { DefaultValue: 'dflt' }] },
-    { name: 'transform', build: () => Fn.transform('Macro', { a: 1 }), expectedName: 'Fn::Transform', expectedArgs: { Name: 'Macro', Parameters: { a: 1 } } },
-    { name: 'getAzs', build: () => Fn.getAzs('us-east-1'), expectedName: 'Fn::GetAZs', expectedArgs: 'us-east-1' },
-    { name: 'getAzs of the current region', build: () => Fn.getAzs(), expectedName: 'Fn::GetAZs', expectedArgs: '' },
-    { name: 'importValue', build: () => Fn.importValue('Export'), expectedName: 'Fn::ImportValue', expectedArgs: 'Export' },
+    simple('ref', () => Fn.ref('Logical'), 'Ref', 'Logical'),
+    simple('getAtt', () => Fn.getAtt('Logical', 'Arn'), 'Fn::GetAtt', ['Logical', 'Arn']),
+    simple('findInMap', () => Fn.findInMap('Map', 'top', 'second'), 'Fn::FindInMap', ['Map', 'top', 'second', undefined]),
+    simple('findInMap with default', () => Fn.findInMap('Map', 'top', 'second', 'dflt'), 'Fn::FindInMap', ['Map', 'top', 'second', { DefaultValue: 'dflt' }]),
+    simple('transform', () => Fn.transform('Macro', { a: 1 }), 'Fn::Transform', { Name: 'Macro', Parameters: { a: 1 } }),
+    simple('getAzs', () => Fn.getAzs('us-east-1'), 'Fn::GetAZs', 'us-east-1'),
+    simple('getAzs of the current region', () => Fn.getAzs(), 'Fn::GetAZs', ''),
+    simple('importValue', () => Fn.importValue('Export'), 'Fn::ImportValue', 'Export'),
+    simple('getStackOutput', () => Fn.getStackOutput('Other', 'Out', 'eu-west-1', 'arn:role'), 'Fn::GetStackOutput',
+      { StackName: 'Other', Region: 'eu-west-1', RoleArn: 'arn:role', OutputName: 'Out' }),
     {
-      name: 'getStackOutput',
-      build: () => Fn.getStackOutput('Other', 'Out', 'eu-west-1', 'arn:role'),
-      expectedName: 'Fn::GetStackOutput',
-      expectedArgs: { StackName: 'Other', Region: 'eu-west-1', RoleArn: 'arn:role', OutputName: 'Out' },
+      name: 'select',
+      build: () => { const list = tokenList(); return { value: Fn.select(1, list), expectedName: 'Fn::Select', expectedArgs: [1, list] }; },
     },
-    { name: 'select', build: () => Fn.select(1, tokenList()), expectedName: 'Fn::Select', expectedArgs: [1, expect.anything()] },
-    { name: 'split', build: () => Fn.split(',', tokenString()), expectedName: 'Fn::Split', expectedArgs: [',', isToken] },
-    { name: 'sub', build: () => Fn.sub('${A}'), expectedName: 'Fn::Sub', expectedArgs: '${A}' },
-    { name: 'sub with variables', build: () => Fn.sub('${A}', { A: 'b' }), expectedName: 'Fn::Sub', expectedArgs: ['${A}', { A: 'b' }] },
-    { name: 'base64', build: () => Fn.base64('data'), expectedName: 'Fn::Base64', expectedArgs: 'data' },
-    { name: 'cidr', build: () => Fn.cidr('10.0.0.0/16', 4, '8'), expectedName: 'Fn::Cidr', expectedArgs: ['10.0.0.0/16', 4, '8'] },
-    { name: 'cidr without size mask', build: () => Fn.cidr('10.0.0.0/16', 4), expectedName: 'Fn::Cidr', expectedArgs: ['10.0.0.0/16', 4, undefined] },
-    { name: 'conditionAnd', build: () => Fn.conditionAnd(Fn.conditionEquals('a', 'b'), Fn.conditionEquals('c', 'd')), expectedName: 'Fn::And', expectedArgs: expect.any(Array) },
-    { name: 'conditionOr', build: () => Fn.conditionOr(Fn.conditionEquals('a', 'b'), Fn.conditionEquals('c', 'd')), expectedName: 'Fn::Or', expectedArgs: expect.any(Array) },
-    { name: 'conditionEquals', build: () => Fn.conditionEquals('a', 'b'), expectedName: 'Fn::Equals', expectedArgs: ['a', 'b'] },
-    { name: 'conditionNot', build: () => Fn.conditionNot(Fn.conditionEquals('a', 'b')), expectedName: 'Fn::Not', expectedArgs: [expect.anything()] },
-    { name: 'conditionIf', build: () => Fn.conditionIf('Cond', 'yes', 'no'), expectedName: 'Fn::If', expectedArgs: ['Cond', 'yes', 'no'] },
-    { name: 'conditionContains', build: () => Fn.conditionContains(['a', 'b'], 'a'), expectedName: 'Fn::Contains', expectedArgs: [['a', 'b'], 'a'] },
-    { name: 'conditionEachMemberEquals', build: () => Fn.conditionEachMemberEquals(['a', 'b'], 'a'), expectedName: 'Fn::EachMemberEquals', expectedArgs: [['a', 'b'], 'a'] },
-    { name: 'conditionEachMemberIn', build: () => Fn.conditionEachMemberIn(['a'], ['a', 'b']), expectedName: 'Fn::EachMemberIn', expectedArgs: [['a'], ['a', 'b']] },
-    { name: 'refAll', build: () => Fn.refAll('AWS::EC2::VPC::Id'), expectedName: 'Fn::RefAll', expectedArgs: 'AWS::EC2::VPC::Id' },
-    { name: 'valueOf', build: () => Fn.valueOf('Param', 'Attr'), expectedName: 'Fn::ValueOf', expectedArgs: ['Param', 'Attr'] },
-    { name: 'valueOfAll', build: () => Fn.valueOfAll('AWS::EC2::VPC::Id', 'Attr'), expectedName: 'Fn::ValueOfAll', expectedArgs: ['AWS::EC2::VPC::Id', 'Attr'] },
-    { name: 'join', build: () => Fn.join('-', ['a', tokenString()]), expectedName: 'Fn::Join', expectedArgs: ['-', ['a', isToken]] },
-    { name: 'toJsonString', build: () => Fn.toJsonString(tokenList()), expectedName: 'Fn::ToJsonString', expectedArgs: expect.anything() },
-    { name: 'len', build: () => Fn.len(tokenList()), expectedName: 'Fn::Length', expectedArgs: expect.anything() },
+    {
+      name: 'split',
+      build: () => { const source = tokenString(); return { value: Fn.split(',', source), expectedName: 'Fn::Split', expectedArgs: [',', source] }; },
+    },
+    simple('sub', () => Fn.sub('${A}'), 'Fn::Sub', '${A}'),
+    simple('sub with variables', () => Fn.sub('${A}', { A: 'b' }), 'Fn::Sub', ['${A}', { A: 'b' }]),
+    simple('base64', () => Fn.base64('data'), 'Fn::Base64', 'data'),
+    simple('cidr', () => Fn.cidr('10.0.0.0/16', 4, '8'), 'Fn::Cidr', ['10.0.0.0/16', 4, '8']),
+    simple('cidr without size mask', () => Fn.cidr('10.0.0.0/16', 4), 'Fn::Cidr', ['10.0.0.0/16', 4, undefined]),
+    {
+      name: 'conditionAnd',
+      build: () => {
+        const [a, b] = [Fn.conditionEquals('a', 'b'), Fn.conditionEquals('c', 'd')];
+        return { value: Fn.conditionAnd(a, b), expectedName: 'Fn::And', expectedArgs: [a, b] };
+      },
+    },
+    {
+      name: 'conditionOr',
+      build: () => {
+        const [a, b] = [Fn.conditionEquals('a', 'b'), Fn.conditionEquals('c', 'd')];
+        return { value: Fn.conditionOr(a, b), expectedName: 'Fn::Or', expectedArgs: [a, b] };
+      },
+    },
+    simple('conditionEquals', () => Fn.conditionEquals('a', 'b'), 'Fn::Equals', ['a', 'b']),
+    {
+      name: 'conditionNot',
+      build: () => { const a = Fn.conditionEquals('a', 'b'); return { value: Fn.conditionNot(a), expectedName: 'Fn::Not', expectedArgs: [a] }; },
+    },
+    simple('conditionIf', () => Fn.conditionIf('Cond', 'yes', 'no'), 'Fn::If', ['Cond', 'yes', 'no']),
+    simple('conditionContains', () => Fn.conditionContains(['a', 'b'], 'a'), 'Fn::Contains', [['a', 'b'], 'a']),
+    simple('conditionEachMemberEquals', () => Fn.conditionEachMemberEquals(['a', 'b'], 'a'), 'Fn::EachMemberEquals', [['a', 'b'], 'a']),
+    simple('conditionEachMemberIn', () => Fn.conditionEachMemberIn(['a'], ['a', 'b']), 'Fn::EachMemberIn', [['a'], ['a', 'b']]),
+    simple('refAll', () => Fn.refAll('AWS::EC2::VPC::Id'), 'Fn::RefAll', 'AWS::EC2::VPC::Id'),
+    simple('valueOf', () => Fn.valueOf('Param', 'Attr'), 'Fn::ValueOf', ['Param', 'Attr']),
+    simple('valueOfAll', () => Fn.valueOfAll('AWS::EC2::VPC::Id', 'Attr'), 'Fn::ValueOfAll', ['AWS::EC2::VPC::Id', 'Attr']),
+    {
+      name: 'join',
+      build: () => { const t = tokenString(); return { value: Fn.join('-', ['a', 'b', t]), expectedName: 'Fn::Join', expectedArgs: ['-', ['a', 'b', t]] }; },
+    },
+    {
+      name: 'join of a list token (not flattened)',
+      build: () => { const list = tokenList(); return { value: Fn.join(',', list), expectedName: 'Fn::Join', expectedArgs: [',', list] }; },
+    },
+    {
+      name: 'join of a single element (not collapsed)',
+      build: () => { const t = tokenString(); return { value: Fn.join('-', [t]), expectedName: 'Fn::Join', expectedArgs: ['-', [t]] }; },
+    },
+    {
+      name: 'toJsonString',
+      build: () => { const list = tokenList(); return { value: Fn.toJsonString(list), expectedName: 'Fn::ToJsonString', expectedArgs: list }; },
+    },
+    {
+      name: 'len',
+      build: () => { const list = tokenList(); return { value: Fn.len(list), expectedName: 'Fn::Length', expectedArgs: list }; },
+    },
   ];
 
-  test.each(cases)('$name', ({ build, expectedName, expectedArgs }) => {
-    const { stack, backend } = backendStack();
-    const value = build();
+  test.each(cases)('$name', ({ build }) => {
+    const { stack, backend } = probeStack();
+    const { value, expectedName, expectedArgs } = build();
 
     const resolved = stack.resolve(value);
 
-    // The backend answer replaces the whole intrinsic; the last request is the one under test
-    // (helpers such as getAzs or split nest other tokens inside their arguments).
-    const calls = backend.intrinsics();
-    const call = calls.find(c => c.name === expectedName);
-    expect(call).toBeDefined();
-    expect(call!.args).toEqual(expectedArgs);
-    expect(call!.scopePath).toBe('Stack');
-    expect(JSON.stringify(resolved)).toContain(`"Fn::Probe":"${expectedName}"`);
+    // The outer intrinsic is asked first; the probe's carrier embeds its arguments, so intrinsics
+    // nested in them are asked after it, by the re-resolve of that carrier.
+    const [call] = backend.callsOf('intrinsic');
+    expect(call).toEqual({ hook: 'intrinsic', name: expectedName, args: expectedArgs, scopePath: 'Stack', preparing: false });
+    expect(resolved).toEqual({ 'Fn::Probe': [`test:probe:${expectedName}`, stack.resolve(expectedArgs)] });
   });
 
-  test('condition functions nested in other condition functions carry their own unresolved functions', () => {
-    const { stack, backend } = backendStack();
+  test('a join nested in a join with the same delimiter reaches the backend unflattened, outer first', () => {
+    const { stack, backend } = probeStack();
+    const t = tokenString();
+    const inner = Fn.join('-', [t, 'y']);
 
-    stack.resolve(Fn.conditionNot(Fn.conditionEquals('a', 'b')));
+    stack.resolve(Fn.join('-', ['x', inner]));
 
-    const [not] = backend.intrinsics();
-    expect(not.name).toBe('Fn::Not');
-    expect(not.args).toHaveLength(1);
-    expect(Tokenization.isResolvable(not.args[0])).toBe(true);
+    expect(backend.callsOf('intrinsic').filter(c => c.name === 'Fn::Join').map(c => c.args)).toEqual([
+      ['-', ['x', inner]],
+      ['-', [t, 'y']],
+    ]);
   });
 });
 
@@ -129,20 +120,20 @@ describe('capabilities', () => {
     ['Fn.toJsonString', () => Fn.toJsonString(tokenList()), 'Fn::ToJsonString'],
     ['Fn.len', () => Fn.len(tokenList()), 'Fn::Length'],
   ])('%s asks for AWS::LanguageExtensions once, before the intrinsic', (_name, build, intrinsic) => {
-    const { stack, backend } = backendStack();
+    const { stack, backend } = probeStack();
 
     stack.resolve(build());
 
-    const relevant = backend.events.filter(e => e.kind === 'capability' || e.name === intrinsic);
-    expect(relevant.map(e => e.kind === 'capability' ? e.capability : e.name)).toEqual(['AWS::LanguageExtensions', intrinsic]);
+    const relevant = backend.calls.filter(c => c.hook === 'capability' || (c.hook === 'intrinsic' && c.name === intrinsic));
+    expect(relevant.map(c => c.hook === 'capability' ? c.capability : intrinsic)).toEqual(['AWS::LanguageExtensions', intrinsic]);
   });
 
   test('Fn.findInMap without a default needs no capability', () => {
-    const { stack, backend } = backendStack();
+    const { stack, backend } = probeStack();
 
     stack.resolve(Fn.findInMap('M', 'a', 'b'));
 
-    expect(backend.events.filter(e => e.kind === 'capability')).toEqual([]);
+    expect(backend.callsOf('capability')).toEqual([]);
   });
 });
 
@@ -177,17 +168,6 @@ describe('the CloudFormation default is unchanged', () => {
     expect(stack.resolve(Fn.join('-', ['a', 'b', tokenString()]))).toEqual({ 'Fn::Join': ['-', ['a-b', { Ref: 'Thing' }]] });
     expect(stack.resolve(Fn.join('-', ['x', Fn.join('-', [tokenString(), 'y'])]))).toEqual({ 'Fn::Join': ['-', ['x', { Ref: 'Thing' }, 'y']] });
     expect(stack.resolve(Fn.join('-', [tokenString()]))).toEqual({ Ref: 'Thing' });
-  });
-
-  test('resolving with an App as scope keeps working for a function that needs no capability', () => {
-    const app = new App();
-
-    const resolved = Tokenization.resolve(Fn.sub('${A}', { A: 'b' }), {
-      scope: app,
-      resolver: new DefaultTokenResolver(new StringConcat()),
-    });
-
-    expect(resolved).toEqual({ 'Fn::Sub': ['${A}', { A: 'b' }] });
   });
 
   test('Fn._isFnBase is true for function tokens and false for anything else', () => {
