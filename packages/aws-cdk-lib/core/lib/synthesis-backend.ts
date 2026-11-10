@@ -49,11 +49,15 @@ export interface ReferenceTargetBeta1 {
   readonly cfnResourceType?: string;
 
   /**
+   * Non-default rendering requested by the template author.
+   *
    * @default - default rendering: { Ref } or the Fn::GetAtt array form
    */
   readonly rendering?: ReferenceRenderingBeta1;
 
   /**
+   * The type the reference resolves to.
+   *
    * @default ResolutionTypeHint.STRING
    */
   readonly typeHint?: ResolutionTypeHint;
@@ -148,6 +152,9 @@ export interface ISynthesisBackendBeta1 {
  * Today's behavior, as moved code. Exported so mixed apps can pin a stack to CloudFormation.
  */
 export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBeta1 {
+  /**
+   * The shared instance of the CloudFormation backend.
+   */
   public static readonly INSTANCE: ISynthesisBackendBeta1 = new CloudFormationSynthesisBackendBeta1();
 
   public readonly backendId = 'aws-cdk:cloudformation';

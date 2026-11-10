@@ -21,10 +21,11 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
-import { STACK_BACKEND, backendOf } from './private/synthesis-backend';
+import { CLOUDFORMATION_BACKEND, STACK_BACKEND, backendOf, enclosingStackBackend } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
+import type { ISynthesisBackendBeta1 } from './synthesis-backend';
 import * as cxschema from '../../cloud-assembly-schema';
 import { INCLUDE_PREFIX_IN_UNIQUE_NAME_GENERATION } from '../../cx-api';
 import * as cxapi from '../../cx-api';
@@ -162,6 +163,18 @@ export interface StackProps {
    * @default - The synthesizer specified on `App`, or `DefaultStackSynthesizer` otherwise.
    */
   readonly synthesizer?: IStackSynthesizer;
+
+  /**
+   * The synthesis backend that renders references, intrinsic functions, conditions and pseudo
+   * parameters for this stack.
+   *
+   * A backend's own `stackSynthesizer`, if it has one, is used when no `synthesizer` is passed.
+   * Pass `CloudFormationSynthesisBackendBeta1.INSTANCE` to pin a stack to CloudFormation in an app
+   * whose backend is something else.
+   *
+   * @default - the enclosing Stack's backend, else the enclosing Stage or App's, else CloudFormation
+   */
+  readonly synthesisBackendBeta1?: ISynthesisBackendBeta1;
 
   /**
    * Whether to enable termination protection for this stack.
@@ -548,7 +561,15 @@ export class Stack extends Construct implements ITaggable {
     this._versionReportingEnabled = (props.analyticsReporting ?? this.node.tryGetContext(cxapi.ANALYTICS_REPORTING_ENABLED_CONTEXT))
       && !this.nestedStackParent;
 
+    // Backend selection: explicit prop, else the enclosing stack's, else the Stage/App's.
+    // Stays undefined (today's CloudFormation code path) when nothing selects one.
+    const backend: ISynthesisBackendBeta1 | undefined = props.synthesisBackendBeta1
+      ?? (this.node.scope ? enclosingStackBackend(this.node.scope) : undefined)
+      ?? this.node.tryGetContext(PRIVATE_CONTEXT_SYNTHESIS_BACKEND);
+    (this as any)[STACK_BACKEND] = backend;
+
     const synthesizer = (props.synthesizer
+      ?? backend?.stackSynthesizer
       ?? this.node.tryGetContext(PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER)
       ?? (newStyleSynthesisContext ? new DefaultStackSynthesizer() : new LegacyStackSynthesizer()));
 
@@ -1133,6 +1154,11 @@ export class Stack extends Construct implements ITaggable {
     // methods on Stack, and I don't really see the value in refactoring
     // this right now, so some parts still happen here.
     const builder = session.assembly;
+
+    const backend: ISynthesisBackendBeta1 | undefined = (this as any)[STACK_BACKEND];
+    if (backend && backend !== CLOUDFORMATION_BACKEND) {
+      throw new ValidationError(lit`TemplateRequiresCloudFormationBackend`, `Stack '${this.node.path}' uses the synthesis backend '${backend.backendId}' but its stack synthesizer writes a CloudFormation template. Use a stack synthesizer that is meant for this backend, for example the one the backend nominates through 'stackSynthesizer'.`, this);
+    }
 
     this.node.addMetadata(cxapi.CDK_TEMPLATE_FILE_KEY, this.templateFile);
 
@@ -2000,7 +2026,7 @@ import { CfnReference } from './private/cfn-reference';
 import { Fact, RegionInfo } from '../../region-info';
 import { deployTimeLookup } from './private/region-lookup';
 import { makeUniqueResourceName } from './private/unique-resource-name';
-import { PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER } from './private/private-context';
+import { PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER, PRIVATE_CONTEXT_SYNTHESIS_BACKEND } from './private/private-context';
 import type { Intrinsic } from './private/intrinsic';
 import { mutatingAspectPrio32333 } from './private/aspect-prio';
 import { AssumptionError, UnscopedValidationError, ValidationError } from './errors';

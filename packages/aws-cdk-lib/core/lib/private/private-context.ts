@@ -8,3 +8,4 @@
 const PREFIX = `aws-cdk-private:${Math.random()}:`;
 
 export const PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER = `${PREFIX}core/defaultStackSynthesizer`;
+export const PRIVATE_CONTEXT_SYNTHESIS_BACKEND = `${PREFIX}core/synthesisBackend`;

@@ -6,8 +6,10 @@ import { FeatureFlags } from './feature-flags';
 import type { PermissionsBoundary } from './permissions-boundary';
 import { STAGE_TYPE, stageOf } from './private/core-construct-finders';
 import { lit } from './private/literal-string';
+import { PRIVATE_CONTEXT_SYNTHESIS_BACKEND } from './private/private-context';
 import { synthesize } from './private/synthesis';
 import { type IPropertyInjector, PropertyInjectors } from './prop-injectors';
+import type { ISynthesisBackendBeta1 } from './synthesis-backend';
 import type { IPolicyValidationPlugin, IPolicyValidationPluginBeta1 } from './validation';
 import { _toBeta1Plugin } from './validation';
 import * as public_cxapi from '../../cx-api';
@@ -105,6 +107,13 @@ export interface StageProps {
    * @default - no PropertyInjectors
    */
   readonly propertyInjectors?: IPropertyInjector[];
+
+  /**
+   * The synthesis backend for all stacks in this Stage, unless a Stack selects another.
+   *
+   * @default - the enclosing Stage or App's backend, else CloudFormation
+   */
+  readonly synthesisBackendBeta1?: ISynthesisBackendBeta1;
 }
 
 /**
@@ -204,6 +213,10 @@ export class Stage extends Construct {
     }
 
     STAGE_TYPE.mark(this);
+
+    if (props.synthesisBackendBeta1) {
+      this.node.setContext(PRIVATE_CONTEXT_SYNTHESIS_BACKEND, props.synthesisBackendBeta1);
+    }
 
     this.constructPathsCache = new Set<string>();
     this.parentStage = Stage.of(this);
