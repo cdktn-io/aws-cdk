@@ -568,6 +568,11 @@ export class Stack extends Construct implements ITaggable {
       ?? this.node.tryGetContext(PRIVATE_CONTEXT_SYNTHESIS_BACKEND);
     (this as any)[STACK_BACKEND] = backend;
 
+    // A nominated synthesizer is shared by every stack on the backend, so it must bind per stack.
+    if (!props.synthesizer && backend?.stackSynthesizer && !isReusableStackSynthesizer(backend.stackSynthesizer)) {
+      throw new ValidationError(lit`SynthesisBackendSynthesizerNotReusable`, `Stack '${this.node.path}' would use the stack synthesizer nominated by the synthesis backend '${backend.backendId}', but that synthesizer has no 'reusableBind' method; the same instance would be bound to every stack on the backend. Nominate an IReusableStackSynthesizer, or pass 'synthesizer' to this stack.`, this);
+    }
+
     const synthesizer = (props.synthesizer
       ?? backend?.stackSynthesizer
       ?? this.node.tryGetContext(PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER)
