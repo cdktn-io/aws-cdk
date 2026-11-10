@@ -5,9 +5,11 @@ import { CLOUDFORMATION_TOKEN_RESOLVER, minimalCloudFormationJoin, tokenAwareStr
 import { stackOf } from './private/core-construct-finders';
 import { Reference } from './reference';
 import type { IResolveContext, ITokenResolver } from './resolvable';
+import type { Stack } from './stack';
 import type { IReusableStackSynthesizer } from './stack-synthesizers/types';
 import { Token } from './token';
 import type { ResolutionTypeHint } from './type-hints';
+import type * as cloud_assembly_schema from '../../cloud-assembly-schema';
 
 /**
  * Non-default reference rendering requested by the template author.
@@ -221,4 +223,34 @@ function resolveFnJoin(delimiter: string, listOfValues: any, context: IResolveCo
     return resolved[0];
   }
   return { 'Fn::Join': [delimiter, resolved] };
+}
+
+/**
+ * Supported read access for synthesis backends and their stack synthesizers.
+ *
+ * Static only, so that no member is added to the heavily subclassed CfnElement and Stack.
+ */
+export class SynthesisBackendSupportBeta1 {
+  /**
+   * The unresolved template fragment this element contributes.
+   *
+   * This is the rendered L1 view after validation and property overrides, for example
+   * `{ Resources: {...} }` or `{ Outputs: {...} }`; `{}` when the element does not synthesize.
+   * Resolve it with `Stack.resolve()`.
+   */
+  public static templateFragment(element: CfnElement): any {
+    return element._toCloudFormation();
+  }
+
+  /**
+   * Context lookups reported by this stack (a copy).
+   *
+   * Complete only at `synthesize(session)` time, after construction and Aspects.
+   */
+  public static missingContext(stack: Stack): cloud_assembly_schema.MissingContext[] {
+    return [...(stack as any)._missingContext];
+  }
+
+  private constructor() {
+  }
 }
