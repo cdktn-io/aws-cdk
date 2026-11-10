@@ -1,40 +1,7 @@
-import { App, Aws, CfnOutput, CfnResource, DefaultStackSynthesizer, DefaultTokenResolver, Fn, NestedStack, Stack, Stage, StringConcat } from '../lib';
-import type { IReusableStackSynthesizer } from '../lib';
+import { App, Aws, CfnOutput, CfnResource, DefaultStackSynthesizer, Fn, NestedStack, Stack, Stage } from '../lib';
+import { NoTemplateSynthesizer, ProbeBackend } from './synthesis-backend-probe';
 import type { ISynthesisBackendBeta1 } from '../lib/synthesis-backend';
-import { CloudFormationSynthesisBackendBeta1 } from '../lib/synthesis-backend';
-
-/**
- * Renders pseudo parameters as { 'Fn::Probe': '<backendId>:<name>' } so the backend that served a
- * resolve is visible in the output.
- */
-class ProbeBackend implements ISynthesisBackendBeta1 {
-  public readonly tokenResolver = new DefaultTokenResolver(new StringConcat());
-  constructor(public readonly backendId: string, public readonly stackSynthesizer?: IReusableStackSynthesizer) {
-  }
-  public resolveReference(reference: any) {
-    return { 'Fn::Probe': `${this.backendId}:${reference.attribute}` };
-  }
-  public resolveIntrinsic(name: string, args: any) {
-    return { [name]: args };
-  }
-  public resolveCondition() {
-    return { 'Fn::Probe': `${this.backendId}:condition` };
-  }
-  public resolvePseudo(name: string) {
-    return { 'Fn::Probe': `${this.backendId}:${name}` };
-  }
-  public requireCapability() {
-  }
-  public stringify(obj: any) {
-    return { 'Fn::Probe': `${this.backendId}:${JSON.stringify(obj)}` };
-  }
-}
-
-/** A stack synthesizer for a non-CloudFormation backend: it emits nothing. */
-class NominatedSynthesizer extends DefaultStackSynthesizer {
-  public synthesize() {
-  }
-}
+import { CloudFormationSynthesisBackendBeta1, SynthesisBackendSupportBeta1 } from '../lib/synthesis-backend';
 
 function region(stack: Stack) {
   return stack.resolve(Aws.REGION);
@@ -104,6 +71,14 @@ describe('selecting a synthesis backend', () => {
     expect(region(inner)).toEqual(cfnRegion);
   });
 
+  test('limitation: a Stage inside a stack takes the App backend, not the enclosing stack backend', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app') });
+    const pinned = new Stack(app, 'Pinned', { synthesisBackendBeta1: CloudFormationSynthesisBackendBeta1.INSTANCE });
+    const stage = new Stage(pinned, 'InnerStage');
+
+    expect(region(new Stack(stage, 'S'))).toEqual(probeRegion('app'));
+  });
+
   test('a NestedStack inherits the backend of its parent stack', () => {
     const app = new App({ synthesisBackendBeta1: new ProbeBackend('app') });
     const parent = new Stack(app, 'Parent', { synthesisBackendBeta1: new ProbeBackend('parent') });
@@ -119,37 +94,37 @@ describe('selecting a synthesis backend', () => {
     const probeRes = new CfnResource(probe, 'Res', { type: 'Test::Res', properties: { Region: Aws.REGION } });
     const cfnRes = new CfnResource(cfn, 'Res', { type: 'Test::Res', properties: { Region: Aws.REGION } });
 
-    expect(probe.resolve((probeRes as any)._toCloudFormation()).Resources.Res.Properties).toEqual({ Region: probeRegion('probe') });
-    expect(cfn.resolve((cfnRes as any)._toCloudFormation()).Resources.Res.Properties).toEqual({ Region: cfnRegion });
+    expect(probe.resolve(SynthesisBackendSupportBeta1.templateFragment(probeRes)).Resources.Res.Properties).toEqual({ Region: probeRegion('probe') });
+    expect(cfn.resolve(SynthesisBackendSupportBeta1.templateFragment(cfnRes)).Resources.Res.Properties).toEqual({ Region: cfnRegion });
   });
 });
 
 describe('the backend stack synthesizer', () => {
   test('is used when no synthesizer is passed, and wins over the App defaultStackSynthesizer', () => {
-    const nominated = new NominatedSynthesizer();
+    const nominated = new NoTemplateSynthesizer();
     const app = new App({
-      synthesisBackendBeta1: new ProbeBackend('app', nominated),
+      synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: nominated }),
       defaultStackSynthesizer: new DefaultStackSynthesizer(),
     });
     const stack = new Stack(app, 'Stack');
 
-    expect(stack.synthesizer).toBeInstanceOf(NominatedSynthesizer);
+    // reusableBind binds a copy whose prototype is the nominated instance.
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(nominated);
   });
 
   test('loses to an explicit synthesizer prop', () => {
-    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', new NominatedSynthesizer()) });
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: new NoTemplateSynthesizer() }) });
     const explicit = new DefaultStackSynthesizer();
     const stack = new Stack(app, 'Stack', { synthesizer: explicit });
 
-    expect(stack.synthesizer).not.toBeInstanceOf(NominatedSynthesizer);
-    expect(stack.synthesizer).toBeInstanceOf(DefaultStackSynthesizer);
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(explicit);
   });
 
   test('the backend of a Stack prop supplies the synthesizer, not the App backend', () => {
-    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', new NominatedSynthesizer()) });
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: new NoTemplateSynthesizer() }) });
     const stack = new Stack(app, 'Stack', { synthesisBackendBeta1: new ProbeBackend('stack') });
 
-    expect(stack.synthesizer).not.toBeInstanceOf(NominatedSynthesizer);
+    expect(stack.synthesizer).not.toBeInstanceOf(NoTemplateSynthesizer);
   });
 });
 
@@ -161,8 +136,16 @@ describe('a non-CloudFormation backend with a CloudFormation synthesizer', () =>
     expect(() => app.synth()).toThrow(/Stack 'Stack' uses the synthesis backend 'test:probe'/);
   });
 
+  test('fails for a NestedStack that inherits the backend, even when the parent has its own synthesizer', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', { stackSynthesizer: new NoTemplateSynthesizer() }) });
+    const parent = new Stack(app, 'Parent');
+    new NestedStack(parent, 'Nested');
+
+    expect(() => app.synth()).toThrow(/Stack 'Parent\/Nested' uses the synthesis backend 'test:probe'/);
+  });
+
   test('mixed app: a CloudFormation stack writes its template, a backend stack with its own synthesizer writes none', () => {
-    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', new NominatedSynthesizer()) });
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', { stackSynthesizer: new NoTemplateSynthesizer() }) });
     const probe = new Stack(app, 'Probe');
     const cfn = new Stack(app, 'Cfn', { synthesisBackendBeta1: CloudFormationSynthesisBackendBeta1.INSTANCE });
     new CfnOutput(cfn, 'Out', { value: Aws.REGION });

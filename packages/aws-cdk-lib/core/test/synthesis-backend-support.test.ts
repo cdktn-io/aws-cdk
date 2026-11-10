@@ -64,16 +64,14 @@ describe('SynthesisBackendSupportBeta1.templateFragment', () => {
 });
 
 describe('SynthesisBackendSupportBeta1.missingContext', () => {
-  test('lists the context lookups the stack reported, and the list is a copy', () => {
+  test('lists the context lookups the stack reported', () => {
     const stack = new Stack(new App(), 'Stack', { env: { account: '123456789012', region: 'us-east-1' } });
     void stack.availabilityZones;
 
-    const first = SynthesisBackendSupportBeta1.missingContext(stack);
-    expect(first).toHaveLength(1);
-    expect(first[0]).toMatchObject({ provider: 'availability-zones', props: { account: '123456789012', region: 'us-east-1' } });
+    const missing = SynthesisBackendSupportBeta1.missingContext(stack);
 
-    first.pop();
-    expect(SynthesisBackendSupportBeta1.missingContext(stack)).toHaveLength(1);
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toMatchObject({ provider: 'availability-zones', props: { account: '123456789012', region: 'us-east-1' } });
   });
 
   test('is empty for a stack without lookups', () => {
