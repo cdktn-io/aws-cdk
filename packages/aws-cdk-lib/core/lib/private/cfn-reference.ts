@@ -74,7 +74,7 @@ export class CfnReference extends Reference {
               : [target.logicalId, attribute],
           }
         );
-      return new CfnReference(cfnIntrinsic, attribute, target, typeHint, refRender);
+      return new CfnReference(cfnIntrinsic, attribute, target, typeHint, refRender, false, attribute);
     });
   }
 
@@ -84,7 +84,7 @@ export class CfnReference extends Reference {
   public static forPseudo(pseudoName: string, scope: Construct) {
     return CfnReference.singletonReference(scope, `Pseudo:${pseudoName}`, undefined, () => {
       const cfnIntrinsic = { Ref: pseudoName };
-      return new CfnReference(cfnIntrinsic, pseudoName, scope, undefined, undefined, true);
+      return new CfnReference(cfnIntrinsic, pseudoName, scope, undefined, undefined, true, pseudoName);
     });
   }
 
@@ -129,6 +129,11 @@ export class CfnReference extends Reference {
   private readonly refRender?: ReferenceRendering;
   private readonly pseudo: boolean;
 
+  /**
+   * The attribute or pseudo name exactly as given; displayName falls back to 'Reference' when empty.
+   */
+  private readonly rawAttribute: string;
+
   protected constructor(
     value: any,
     displayName: string,
@@ -136,6 +141,7 @@ export class CfnReference extends Reference {
     typeHint?: ResolutionTypeHint,
     refRender?: ReferenceRendering,
     pseudo: boolean = false,
+    rawAttribute: string = displayName,
   ) {
     // prepend scope path to display name
     super(value, target, displayName, typeHint);
@@ -144,6 +150,7 @@ export class CfnReference extends Reference {
     this.targetStack = stackOf(target);
     this.refRender = refRender;
     this.pseudo = pseudo;
+    this.rawAttribute = rawAttribute;
 
     Object.defineProperty(this, CFN_REFERENCE_SYMBOL, { value: true });
   }
@@ -164,7 +171,7 @@ export class CfnReference extends Reference {
     } else {
       return backendOf(context.scope).resolveReference({
         target: this.target,
-        attribute: this.displayName,
+        attribute: this.rawAttribute,
         cfnResourceType: isCfnResource(this.target) ? this.target.cfnResourceType : undefined,
         rendering: toPublicRendering(this.refRender),
         typeHint: this.typeHint,
