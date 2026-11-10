@@ -1,10 +1,8 @@
 import type { ICfnConditionExpression, ICfnRuleConditionExpression } from './cfn-condition';
 import { UnscopedValidationError } from './errors';
-import { minimalCloudFormationJoin } from './private/cloudformation-lang';
-import { stackOf } from './private/core-construct-finders';
 import { Intrinsic } from './private/intrinsic';
 import { lit } from './private/literal-string';
-import { Reference } from './reference';
+import { backendOf } from './private/synthesis-backend';
 import type { IResolvable, IResolveContext } from './resolvable';
 import { Token } from './token';
 
@@ -485,10 +483,14 @@ const FN_BASE_SYMBOL = Symbol.for('@aws-cdk/core.CfnFnBase');
  * Base class for tokens that represent CloudFormation intrinsic functions.
  */
 class FnBase extends Intrinsic {
-  constructor(name: string, value: any) {
-    super({ [name]: value });
+  constructor(protected readonly fnName: string, protected readonly fnArgs: any) {
+    super({ [fnName]: fnArgs });
 
     Object.defineProperty(this, FN_BASE_SYMBOL, { value: true });
+  }
+
+  public resolve(context: IResolveContext): any {
+    return backendOf(context.scope).resolveIntrinsic(this.fnName, this.fnArgs, context);
   }
 }
 
@@ -520,24 +522,18 @@ class FnFindInMap extends FnBase {
    * @param defaultValue The value of the default value returned if either the key is not found in the map
    */
 
-  private readonly mapName: string;
-  private readonly topLevelKey: string;
-  private readonly secondLevelKey: string;
   private readonly defaultValue?: string;
 
   constructor(mapName: string, topLevelKey: any, secondLevelKey: any, defaultValue?: string) {
     super('Fn::FindInMap', [mapName, topLevelKey, secondLevelKey, defaultValue !== undefined ? { DefaultValue: defaultValue } : undefined]);
-    this.mapName = mapName;
-    this.topLevelKey = topLevelKey;
-    this.secondLevelKey = secondLevelKey;
     this.defaultValue = defaultValue;
   }
 
   public resolve(context: IResolveContext): any {
     if (this.defaultValue !== undefined) {
-      stackOf(context.scope).addTransform('AWS::LanguageExtensions');
+      backendOf(context.scope).requireCapability('AWS::LanguageExtensions', context);
     }
-    return { 'Fn::FindInMap': [this.mapName, this.topLevelKey, this.secondLevelKey, this.defaultValue !== undefined ? { DefaultValue: this.defaultValue } : undefined] };
+    return super.resolve(context);
   }
 }
 
@@ -708,8 +704,12 @@ class FnCidr extends FnBase {
 
 class FnConditionBase extends Intrinsic implements ICfnRuleConditionExpression {
   readonly disambiguator = true;
-  constructor(type: string, value: any) {
-    super({ [type]: value });
+  constructor(private readonly fnName: string, private readonly fnArgs: any) {
+    super({ [fnName]: fnArgs });
+  }
+
+  public resolve(context: IResolveContext): any {
+    return backendOf(context.scope).resolveIntrinsic(this.fnName, this.fnArgs, context);
   }
 }
 
@@ -900,15 +900,7 @@ class FnJoin implements IResolvable {
   }
 
   public resolve(context: IResolveContext): any {
-    if (Token.isUnresolved(this.listOfValues)) {
-      // This is a list token, don't try to do smart things with it.
-      return { 'Fn::Join': [this.delimiter, this.listOfValues] };
-    }
-    const resolved = this.resolveValues(context);
-    if (resolved.length === 1) {
-      return resolved[0];
-    }
-    return { 'Fn::Join': [this.delimiter, resolved] };
+    return backendOf(context.scope).resolveIntrinsic('Fn::Join', [this.delimiter, this.listOfValues], context);
   }
 
   public toString() {
@@ -917,16 +909,6 @@ class FnJoin implements IResolvable {
 
   public toJSON() {
     return '<Fn::Join>';
-  }
-
-  /**
-   * Optimization: if a Fn::Join is nested in another one and they share the same delimiter, then flatten it up. Also,
-   * if two concatenated elements are literal strings (not tokens), then pre-concatenate them with the delimiter, to
-   * generate shorter output.
-   */
-  private resolveValues(context: IResolveContext) {
-    const resolvedValues = this.listOfValues.map(x => Reference.isReference(x) ? x : context.resolve(x));
-    return minimalCloudFormationJoin(this.delimiter, resolvedValues);
   }
 }
 // Setting singleton value on prototype to save memory and allocations
@@ -946,8 +928,9 @@ class FnToJsonString implements IResolvable {
   }
 
   public resolve(context: IResolveContext): any {
-    stackOf(context.scope).addTransform('AWS::LanguageExtensions');
-    return { 'Fn::ToJsonString': this.object };
+    const backend = backendOf(context.scope);
+    backend.requireCapability('AWS::LanguageExtensions', context);
+    return backend.resolveIntrinsic('Fn::ToJsonString', this.object, context);
   }
 
   public toString() {
@@ -975,8 +958,9 @@ class FnLength implements IResolvable {
   }
 
   public resolve(context: IResolveContext): any {
-    stackOf(context.scope).addTransform('AWS::LanguageExtensions');
-    return { 'Fn::Length': this.array };
+    const backend = backendOf(context.scope);
+    backend.requireCapability('AWS::LanguageExtensions', context);
+    return backend.resolveIntrinsic('Fn::Length', this.array, context);
   }
 
   public toString() {

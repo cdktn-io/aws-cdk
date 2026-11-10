@@ -1,10 +1,12 @@
 import type { IConstruct } from 'constructs';
 import type { CfnCondition } from './cfn-condition';
 import type { CfnElement } from './cfn-element';
-import { CLOUDFORMATION_TOKEN_RESOLVER, tokenAwareStringify } from './private/cloudformation-lang';
+import { CLOUDFORMATION_TOKEN_RESOLVER, minimalCloudFormationJoin, tokenAwareStringify } from './private/cloudformation-lang';
 import { stackOf } from './private/core-construct-finders';
+import { Reference } from './reference';
 import type { IResolveContext, ITokenResolver } from './resolvable';
 import type { IReusableStackSynthesizer } from './stack-synthesizers/types';
+import { Token } from './token';
 import type { ResolutionTypeHint } from './type-hints';
 
 /**
@@ -173,7 +175,10 @@ export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBet
     };
   }
 
-  public resolveIntrinsic(name: string, args: any, _context: IResolveContext): any {
+  public resolveIntrinsic(name: string, args: any, context: IResolveContext): any {
+    if (name === 'Fn::Join') {
+      return resolveFnJoin(args[0], args[1], context);
+    }
     return { [name]: args };
   }
 
@@ -192,4 +197,21 @@ export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBet
   public stringify(obj: any, context: IResolveContext, options?: StringifyOptionsBeta1): any {
     return tokenAwareStringify(obj, options?.space ?? 0, context);
   }
+}
+
+/**
+ * Fn::Join of CloudFormation: a list token is passed through, nested joins with the same delimiter
+ * are flattened, adjacent literals are pre-concatenated and a single remaining element collapses.
+ */
+function resolveFnJoin(delimiter: string, listOfValues: any, context: IResolveContext): any {
+  if (Token.isUnresolved(listOfValues)) {
+    // This is a list token, don't try to do smart things with it.
+    return { 'Fn::Join': [delimiter, listOfValues] };
+  }
+  const resolvedValues = (listOfValues as any[]).map(x => Reference.isReference(x) ? x : context.resolve(x));
+  const resolved = minimalCloudFormationJoin(delimiter, resolvedValues);
+  if (resolved.length === 1) {
+    return resolved[0];
+  }
+  return { 'Fn::Join': [delimiter, resolved] };
 }
