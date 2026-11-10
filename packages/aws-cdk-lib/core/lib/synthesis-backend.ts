@@ -1,0 +1,194 @@
+import type { IConstruct } from 'constructs';
+import type { CfnCondition } from './cfn-condition';
+import type { CfnElement } from './cfn-element';
+import { CLOUDFORMATION_TOKEN_RESOLVER, tokenAwareStringify } from './private/cloudformation-lang';
+import { stackOf } from './private/core-construct-finders';
+import type { IResolveContext, ITokenResolver } from './resolvable';
+import type { IReusableStackSynthesizer } from './stack-synthesizers/types';
+import type { ResolutionTypeHint } from './type-hints';
+
+/**
+ * Non-default reference rendering requested by the template author.
+ *
+ * Only cloudformation-include produces these. Public mirror of the private
+ * ReferenceRendering enum.
+ */
+export enum ReferenceRenderingBeta1 {
+  /**
+   * "${LogicalId}" / "${LogicalId.Attr}" for use inside an Fn::Sub body.
+   */
+  FN_SUB = 'FN_SUB',
+
+  /**
+   * Fn::GetAtt with the "LogicalId.Attr" string argument form.
+   */
+  GET_ATT_STRING = 'GET_ATT_STRING',
+}
+
+/**
+ * The address of a same-stack reference, passed to a backend at resolve time.
+ */
+export interface ReferenceTargetBeta1 {
+  /**
+   * The referenced CfnElement; for a scoped pseudo reference (ScopedAws), the anchoring scope.
+   */
+  readonly target: IConstruct;
+
+  /**
+   * 'Ref', a Fn::GetAtt attribute name, or, when `pseudo`, the pseudo parameter name ('AWS::Region').
+   */
+  readonly attribute: string;
+
+  /**
+   * CfnResource.cfnResourceType of `target` when it is a CfnResource.
+   *
+   * @default - not a resource
+   */
+  readonly cfnResourceType?: string;
+
+  /**
+   * @default - default rendering: { Ref } or the Fn::GetAtt array form
+   */
+  readonly rendering?: ReferenceRenderingBeta1;
+
+  /**
+   * @default ResolutionTypeHint.STRING
+   */
+  readonly typeHint?: ResolutionTypeHint;
+
+  /**
+   * True for references created by CfnReference.forPseudo.
+   *
+   * @default false
+   */
+  readonly pseudo?: boolean;
+}
+
+/**
+ * Options for ISynthesisBackendBeta1.stringify.
+ */
+export interface StringifyOptionsBeta1 {
+  /**
+   * Indentation, as in Stack.toJsonString(obj, space).
+   *
+   * @default 0
+   */
+  readonly space?: number;
+}
+
+/**
+ * Renders references, intrinsic functions, conditions, pseudo parameters, string concatenation and
+ * document stringification in a target document language.
+ *
+ * The stack synthesizer decides where and how a stack is emitted; the backend decides what language
+ * its values are written in.
+ *
+ * Implementations must follow the contract C1-C9 of the RFC. New hooks are never added to this
+ * interface; they ship as ISynthesisBackendBeta2.
+ *
+ * @subclassable
+ */
+export interface ISynthesisBackendBeta1 {
+  /**
+   * Stable identifier used in diagnostics, e.g. 'aws-cdk:cloudformation'.
+   */
+  readonly backendId: string;
+
+  /**
+   * Resolver used by Stack.resolve. Its IFragmentConcatenator decides how string fragments combine.
+   */
+  readonly tokenResolver: ITokenResolver;
+
+  /**
+   * Stack synthesizer for stacks on this backend that pass no explicit `synthesizer`.
+   * Takes precedence over AppProps.defaultStackSynthesizer.
+   *
+   * @default - normal selection
+   */
+  readonly stackSynthesizer?: IReusableStackSynthesizer;
+
+  /**
+   * Same-stack reference (CfnReference, incl. ScopedAws pseudo references). Cross-stack references
+   * never reach this method: their prepare-phase replacement token is resolved instead.
+   */
+  resolveReference(reference: ReferenceTargetBeta1, context: IResolveContext): any;
+
+  /**
+   * Every intrinsic function, by CloudFormation name, with UNRESOLVED arguments in the normative
+   * shapes of the RFC (the caller resolves the return value again in the same context).
+   */
+  resolveIntrinsic(name: string, args: any, context: IResolveContext): any;
+
+  /**
+   * A reference to a CfnCondition (Fn::If first argument, nested condition functions, direct use).
+   */
+  resolveCondition(condition: CfnCondition, context: IResolveContext): any;
+
+  /**
+   * Aws.* pseudo parameters: 'AWS::AccountId' | 'AWS::URLSuffix' | 'AWS::NotificationARNs' |
+   * 'AWS::Partition' | 'AWS::Region' | 'AWS::StackId' | 'AWS::StackName' | 'AWS::NoValue'.
+   */
+  resolvePseudo(name: string, context: IResolveContext): any;
+
+  /**
+   * Called before resolving a construct that needs an engine capability. Today only
+   * 'AWS::LanguageExtensions' (FindInMap with default, ToJsonString, Length). Throw if unsupported.
+   */
+  requireCapability(capability: string, context: IResolveContext): void;
+
+  /**
+   * Stack.toJsonString: a value that evaluates, at deploy time, to the JSON text of `obj`.
+   */
+  stringify(obj: any, context: IResolveContext, options?: StringifyOptionsBeta1): any;
+}
+
+/**
+ * Today's behavior, as moved code. Exported so mixed apps can pin a stack to CloudFormation.
+ */
+export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBeta1 {
+  public static readonly INSTANCE: ISynthesisBackendBeta1 = new CloudFormationSynthesisBackendBeta1();
+
+  public readonly backendId = 'aws-cdk:cloudformation';
+  public readonly tokenResolver: ITokenResolver = CLOUDFORMATION_TOKEN_RESOLVER;
+
+  private constructor() {
+  }
+
+  public resolveReference(reference: ReferenceTargetBeta1, _context: IResolveContext): any {
+    if (reference.pseudo) {
+      return { Ref: reference.attribute };
+    }
+    const logicalId = (reference.target as CfnElement).logicalId;
+    const attribute = reference.attribute;
+    switch (reference.rendering) {
+      case ReferenceRenderingBeta1.FN_SUB:
+        return '${' + logicalId + (attribute === 'Ref' ? '' : `.${attribute}`) + '}';
+      case ReferenceRenderingBeta1.GET_ATT_STRING:
+        return { 'Fn::GetAtt': `${logicalId}.${attribute}` };
+      default:
+        return attribute === 'Ref'
+          ? { Ref: logicalId }
+          : { 'Fn::GetAtt': [logicalId, attribute] };
+    }
+  }
+
+  public resolveIntrinsic(name: string, args: any, _context: IResolveContext): any {
+    return { [name]: args };
+  }
+
+  public resolveCondition(condition: CfnCondition, _context: IResolveContext): any {
+    return { Condition: condition.logicalId };
+  }
+
+  public resolvePseudo(name: string, _context: IResolveContext): any {
+    return { Ref: name };
+  }
+
+  public requireCapability(capability: string, context: IResolveContext): void {
+    stackOf(context.scope).addTransform(capability);
+  }
+
+  public stringify(obj: any, context: IResolveContext, options?: StringifyOptionsBeta1): any {
+    return tokenAwareStringify(obj, options?.space ?? 0, context);
+  }
+}

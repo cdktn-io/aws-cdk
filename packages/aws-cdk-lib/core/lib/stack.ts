@@ -21,6 +21,7 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
+import { STACK_BACKEND } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
@@ -650,7 +651,7 @@ export class Stack extends Construct implements ITaggable {
     return resolve(obj, {
       scope: this,
       prefix: [],
-      resolver: CLOUDFORMATION_TOKEN_RESOLVER,
+      resolver: (this as any)[STACK_BACKEND]?.tokenResolver ?? CLOUDFORMATION_TOKEN_RESOLVER,
       preparing: false,
     });
   }
