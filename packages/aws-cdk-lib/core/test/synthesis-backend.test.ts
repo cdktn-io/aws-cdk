@@ -195,6 +195,9 @@ describe('same-stack references', () => {
       CfnReference.for(resource, 'Arn', ReferenceRendering.FN_SUB),
       CfnReference.for(resource, 'Ref', ReferenceRendering.FN_SUB),
       new ScopedAws(stack).region,
+      resource.getAtt(''),
+      CfnReference.for(resource, '', ReferenceRendering.GET_ATT_STRING),
+      CfnReference.for(resource, '', ReferenceRendering.FN_SUB),
     ])).toEqual([
       { Ref: 'Res' },
       { 'Fn::GetAtt': ['Res', 'Arn'] },
@@ -203,7 +206,20 @@ describe('same-stack references', () => {
       '${Res.Arn}',
       '${Res}',
       { Ref: 'AWS::Region' },
+      { 'Fn::GetAtt': ['Res', ''] },
+      { 'Fn::GetAtt': 'Res.' },
+      '${Res.}',
     ]);
+  });
+
+  test('an empty attribute name reaches the backend as empty, not as the display fallback', () => {
+    const { stack, resource } = setup();
+    const backend = new RecordingBackend();
+    useBackend(stack, backend);
+
+    stack.resolve(resource.getAtt(''));
+
+    expect(backend.references.map(r => r.reference.attribute)).toEqual(['']);
   });
 
   test('a cross-stack reference keeps resolving to its replacement token, not through the backend', () => {
