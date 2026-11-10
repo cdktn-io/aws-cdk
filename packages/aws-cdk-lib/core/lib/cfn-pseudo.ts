@@ -1,5 +1,6 @@
 import type { Construct } from 'constructs';
 import { CfnReference } from './private/cfn-reference';
+import { PseudoIntrinsic } from './private/pseudo-intrinsic';
 import { Token } from './token';
 
 const AWS_ACCOUNTID = 'AWS::AccountId';
@@ -21,7 +22,7 @@ const AWS_NOVALUE = 'AWS::NoValue';
 export class Aws {
   public static readonly ACCOUNT_ID = pseudoString(AWS_ACCOUNTID);
   public static readonly URL_SUFFIX = pseudoString(AWS_URLSUFFIX);
-  public static readonly NOTIFICATION_ARNS = Token.asList({ Ref: AWS_NOTIFICATIONARNS }, { displayHint: AWS_NOTIFICATIONARNS });
+  public static readonly NOTIFICATION_ARNS = Token.asList(new PseudoIntrinsic(AWS_NOTIFICATIONARNS), { displayHint: AWS_NOTIFICATIONARNS });
   public static readonly PARTITION = pseudoString(AWS_PARTITION);
   public static readonly REGION = pseudoString(AWS_REGION);
   public static readonly STACK_ID = pseudoString(AWS_STACKID);
@@ -82,5 +83,5 @@ function pseudoString(name: string): string {
   // and so we don't want ARN components
   // (which these CFN references like AWS::Partition certainly can be)
   // to contain ':'s themselves
-  return Token.asString({ Ref: name }, { displayHint: name.replace('::', '.') });
+  return Token.asString(new PseudoIntrinsic(name), { displayHint: name.replace('::', '.') });
 }
