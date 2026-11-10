@@ -21,7 +21,7 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
-import { STACK_BACKEND } from './private/synthesis-backend';
+import { STACK_BACKEND, backendOf } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
@@ -660,7 +660,11 @@ export class Stack extends Construct implements ITaggable {
    * Convert an object, potentially containing tokens, to a JSON string
    */
   public toJsonString(this: void, obj: any, space?: number): string {
-    return CloudFormationLang.toJSON(obj, space).toString();
+    // `this: void`, so this must not touch `this`: callers pass the method around unbound.
+    // eslint-disable-next-line no-restricted-syntax
+    return Lazy.uncachedString({
+      produce: (ctx) => backendOf(ctx.scope).stringify(obj, ctx, { space }),
+    });
   }
 
   /**
@@ -1980,6 +1984,7 @@ function sameReason(a: Omit<StackDependencyReason, 'reason'>): (b: Omit<StackDep
 /* eslint-disable import/order */
 import { CfnOutput } from './cfn-output';
 import { ReferenceStrength } from './cross-stack-reference-strength';
+import { Lazy } from './lazy';
 import { Names } from './names';
 import { Reference } from './reference';
 import type { IResolvable } from './resolvable';
