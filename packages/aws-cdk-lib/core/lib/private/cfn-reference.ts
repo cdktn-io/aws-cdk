@@ -21,6 +21,14 @@ export enum ReferenceRendering {
   GET_ATT_STRING,
 }
 
+function toPublicRendering(rendering?: ReferenceRendering): ReferenceRenderingBeta1 | undefined {
+  switch (rendering) {
+    case ReferenceRendering.FN_SUB: return ReferenceRenderingBeta1.FN_SUB;
+    case ReferenceRendering.GET_ATT_STRING: return ReferenceRenderingBeta1.GET_ATT_STRING;
+    default: return undefined;
+  }
+}
+
 /**
  * A Token that represents a CloudFormation reference to another resource
  *
@@ -66,7 +74,7 @@ export class CfnReference extends Reference {
               : [target.logicalId, attribute],
           }
         );
-      return new CfnReference(cfnIntrinsic, attribute, target, typeHint);
+      return new CfnReference(cfnIntrinsic, attribute, target, typeHint, refRender);
     });
   }
 
@@ -76,7 +84,7 @@ export class CfnReference extends Reference {
   public static forPseudo(pseudoName: string, scope: Construct) {
     return CfnReference.singletonReference(scope, `Pseudo:${pseudoName}`, undefined, () => {
       const cfnIntrinsic = { Ref: pseudoName };
-      return new CfnReference(cfnIntrinsic, pseudoName, scope);
+      return new CfnReference(cfnIntrinsic, pseudoName, scope, undefined, undefined, true);
     });
   }
 
@@ -118,12 +126,24 @@ export class CfnReference extends Reference {
   private readonly replacementTokens: Map<Stack, IResolvable>;
   private readonly targetStack: Stack;
 
-  protected constructor(value: any, displayName: string, public readonly target: IConstruct, typeHint?: ResolutionTypeHint) {
+  private readonly refRender?: ReferenceRendering;
+  private readonly pseudo: boolean;
+
+  protected constructor(
+    value: any,
+    displayName: string,
+    public readonly target: IConstruct,
+    typeHint?: ResolutionTypeHint,
+    refRender?: ReferenceRendering,
+    pseudo: boolean = false,
+  ) {
     // prepend scope path to display name
     super(value, target, displayName, typeHint);
 
     this.replacementTokens = new Map<Stack, IResolvable>();
     this.targetStack = stackOf(target);
+    this.refRender = refRender;
+    this.pseudo = pseudo;
 
     Object.defineProperty(this, CFN_REFERENCE_SYMBOL, { value: true });
   }
@@ -142,7 +162,14 @@ export class CfnReference extends Reference {
     if (token) {
       return token.resolve(context);
     } else {
-      return super.resolve(context);
+      return backendOf(context.scope).resolveReference({
+        target: this.target,
+        attribute: this.displayName,
+        cfnResourceType: isCfnResource(this.target) ? this.target.cfnResourceType : undefined,
+        rendering: toPublicRendering(this.refRender),
+        typeHint: this.typeHint,
+        pseudo: this.pseudo,
+      }, context);
     }
   }
 
@@ -182,5 +209,7 @@ import type { Stack } from '../stack';
 import { Token } from '../token';
 import type { ResolutionTypeHint } from '../type-hints';import { UnscopedValidationError } from '../errors';
 import { lit } from './literal-string';
-import { stackOf } from './core-construct-finders';
+import { isCfnResource, stackOf } from './core-construct-finders';
+import { backendOf } from './synthesis-backend';
+import { ReferenceRenderingBeta1 } from '../synthesis-backend';
 
