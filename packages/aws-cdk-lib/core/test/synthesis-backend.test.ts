@@ -1,8 +1,9 @@
-import { App, Aws, CfnResource, DefaultTokenResolver, Fn, NestedStack, Stack, Stage, StringConcat, Tokenization } from '../lib';
+import { App, Aws, CfnResource, DefaultTokenResolver, Fn, NestedStack, ResolutionTypeHint, ScopedAws, Stack, Stage, StringConcat, Tokenization } from '../lib';
+import { CfnReference, ReferenceRendering } from '../lib/private/cfn-reference';
 import { CLOUDFORMATION_TOKEN_RESOLVER } from '../lib/private/cloudformation-lang';
 import { backendOf, CLOUDFORMATION_BACKEND, STACK_BACKEND } from '../lib/private/synthesis-backend';
 import type { ISynthesisBackendBeta1, ReferenceTargetBeta1 } from '../lib/synthesis-backend';
-import { CloudFormationSynthesisBackendBeta1 } from '../lib/synthesis-backend';
+import { CloudFormationSynthesisBackendBeta1, ReferenceRenderingBeta1 } from '../lib/synthesis-backend';
 
 /**
  * A backend that renders references as { 'Fn::Probe': ... } carriers and records what it was asked.
@@ -107,5 +108,103 @@ describe('Stack.resolve', () => {
   test('stacks without a backend keep resolving through the CloudFormation resolver', () => {
     const stack = new Stack();
     expect(stack.resolve(`${Aws.REGION}!`)).toEqual({ 'Fn::Join': ['', [{ Ref: 'AWS::Region' }, '!']] });
+  });
+});
+
+describe('same-stack references', () => {
+  function setup() {
+    const app = new App();
+    const stack = new Stack(app, 'Stack');
+    const resource = new CfnResource(stack, 'Res', { type: 'Test::Res' });
+    return { app, stack, resource };
+  }
+
+  test('a backend receives the address of the reference and the resolve scope', () => {
+    const { stack, resource } = setup();
+    const backend = new RecordingBackend();
+    useBackend(stack, backend);
+
+    const resolved = stack.resolve({ a: resource.ref, b: resource.getAtt('Arn', ResolutionTypeHint.NUMBER) });
+
+    expect(resolved).toEqual({ a: { 'Fn::Probe': ['Ref', false] }, b: { 'Fn::Probe': ['Arn', false] } });
+    expect(backend.references).toEqual([
+      {
+        reference: { target: resource, attribute: 'Ref', cfnResourceType: 'Test::Res', rendering: undefined, typeHint: ResolutionTypeHint.STRING, pseudo: false },
+        scopePath: 'Stack',
+      },
+      {
+        reference: { target: resource, attribute: 'Arn', cfnResourceType: 'Test::Res', rendering: undefined, typeHint: ResolutionTypeHint.NUMBER, pseudo: false },
+        scopePath: 'Stack',
+      },
+    ]);
+  });
+
+  test('the template-author rendering requests reach the backend as the public enum', () => {
+    const { stack, resource } = setup();
+    const backend = new RecordingBackend();
+    useBackend(stack, backend);
+
+    stack.resolve([
+      CfnReference.for(resource, 'Arn', ReferenceRendering.FN_SUB),
+      CfnReference.for(resource, 'Arn', ReferenceRendering.GET_ATT_STRING),
+    ]);
+
+    expect(backend.references.map(r => r.reference.rendering)).toEqual([
+      ReferenceRenderingBeta1.FN_SUB,
+      ReferenceRenderingBeta1.GET_ATT_STRING,
+    ]);
+  });
+
+  test('scoped pseudo parameters are flagged as pseudo and anchored at the scope', () => {
+    const { stack, resource } = setup();
+    const backend = new RecordingBackend();
+    useBackend(stack, backend);
+
+    stack.resolve(new ScopedAws(resource).region);
+
+    expect(backend.references).toEqual([
+      {
+        reference: { target: resource, attribute: 'AWS::Region', cfnResourceType: 'Test::Res', rendering: undefined, typeHint: ResolutionTypeHint.STRING, pseudo: true },
+        scopePath: 'Stack',
+      },
+    ]);
+  });
+
+  test('the CloudFormation default renders every form exactly as before', () => {
+    const { stack, resource } = setup();
+
+    expect(stack.resolve([
+      resource.ref,
+      resource.getAtt('Arn'),
+      CfnReference.for(resource, 'Arn', ReferenceRendering.GET_ATT_STRING),
+      CfnReference.for(resource, 'Arn', ReferenceRendering.FN_SUB),
+      CfnReference.for(resource, 'Ref', ReferenceRendering.FN_SUB),
+      new ScopedAws(stack).region,
+    ])).toEqual([
+      { Ref: 'Res' },
+      { 'Fn::GetAtt': ['Res', 'Arn'] },
+      { 'Fn::GetAtt': 'Res.Arn' },
+      '${Res.Arn}',
+      '${Res}',
+      { Ref: 'AWS::Region' },
+    ]);
+  });
+
+  test('a cross-stack reference keeps resolving to its replacement token, not through the backend', () => {
+    const app = new App();
+    const producer = new Stack(app, 'Producer');
+    const consumer = new Stack(app, 'Consumer');
+    const resource = new CfnResource(producer, 'Res', { type: 'Test::Res' });
+    const backend = new RecordingBackend();
+    useBackend(consumer, backend);
+    new CfnResource(consumer, 'User', { type: 'Test::User', properties: { Value: resource.ref } });
+
+    app.synth();
+    // Before the prepare phase assigns the replacement token, the backend is asked as for any same-stack reference.
+    backend.references.length = 0;
+
+    const exported = consumer.resolve(resource.ref);
+    expect(exported).toEqual({ 'Fn::ImportValue': expect.stringMatching(/^Producer:ExportsOutputRefRes[0-9A-F]{8}$/) });
+    expect(backend.references).toEqual([]);
   });
 });
