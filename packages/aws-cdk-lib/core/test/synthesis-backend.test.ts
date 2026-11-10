@@ -20,7 +20,7 @@ class RecordingBackend implements ISynthesisBackendBeta1 {
     return { 'Fn::Probe': [reference.attribute, reference.pseudo ?? false] };
   }
   public resolveIntrinsic(name: string, args: any) {
-    return { 'Fn::Probe': [name, args] };
+    return { [name]: args };
   }
   public resolveCondition() {
     return { 'Fn::Probe': 'condition' };
