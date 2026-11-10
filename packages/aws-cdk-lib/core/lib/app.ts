@@ -4,7 +4,7 @@ import * as fs from 'fs-extra';
 import { readPerfCounters, recordPerformanceEntry, resetCounters } from './helpers-internal';
 import { iterateDfsPreorder } from './private/construct-iteration';
 import { appOf, APP_TYPE } from './private/core-construct-finders';
-import { PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER } from './private/private-context';
+import { PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER, PRIVATE_CONTEXT_SYNTHESIS_BACKEND } from './private/private-context';
 import type { ICustomSynthesis } from './private/synthesis';
 import { addCustomSynthesis } from './private/synthesis';
 import type { IPropertyInjector } from './prop-injectors';
@@ -12,6 +12,7 @@ import { PropertyInjectors } from './prop-injectors';
 import type { IReusableStackSynthesizer } from './stack-synthesizers';
 import type { StageSynthesisOptions } from './stage';
 import { Stage } from './stage';
+import type { ISynthesisBackendBeta1 } from './synthesis-backend';
 import type { IPolicyValidationPluginBeta1 } from './validation/validation';
 import * as cxapi from '../../cx-api';
 import type * as public_cxapi from '../../cx-api';
@@ -174,6 +175,13 @@ export interface AppProps {
   readonly defaultStackSynthesizer?: IReusableStackSynthesizer;
 
   /**
+   * The synthesis backend for all stacks in this App, unless a Stage or Stack selects another.
+   *
+   * @default - CloudFormation
+   */
+  readonly synthesisBackendBeta1?: ISynthesisBackendBeta1;
+
+  /**
    * Validation plugins to run after synthesis
    *
    * @default - no validation plugins
@@ -305,6 +313,10 @@ export class App extends Stage {
 
     if (props.defaultStackSynthesizer) {
       this.node.setContext(PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER, props.defaultStackSynthesizer);
+    }
+
+    if (props.synthesisBackendBeta1) {
+      this.node.setContext(PRIVATE_CONTEXT_SYNTHESIS_BACKEND, props.synthesisBackendBeta1);
     }
 
     const analyticsReporting = props.analyticsReporting ?? props.runtimeInfo;

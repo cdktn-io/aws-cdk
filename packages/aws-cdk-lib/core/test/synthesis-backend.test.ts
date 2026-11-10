@@ -1,4 +1,4 @@
-import { App, Aws, CfnResource, DefaultTokenResolver, Fn, NestedStack, ResolutionTypeHint, ScopedAws, Stack, Stage, StringConcat, Tokenization } from '../lib';
+import { App, Aws, CfnResource, DefaultStackSynthesizer, DefaultTokenResolver, Fn, NestedStack, ResolutionTypeHint, ScopedAws, Stack, Stage, StringConcat, Tokenization } from '../lib';
 import { CfnReference, ReferenceRendering } from '../lib/private/cfn-reference';
 import { CLOUDFORMATION_TOKEN_RESOLVER } from '../lib/private/cloudformation-lang';
 import { backendOf, CLOUDFORMATION_BACKEND, STACK_BACKEND } from '../lib/private/synthesis-backend';
@@ -36,7 +36,7 @@ class RecordingBackend implements ISynthesisBackendBeta1 {
 }
 
 function useBackend(stack: Stack, backend: ISynthesisBackendBeta1) {
-  // Selection through props arrives with the public API; this is the slot it will fill.
+  // Selects the backend after construction, as a probe-only shortcut for tests that build the stack themselves.
   (stack as any)[STACK_BACKEND] = backend;
 }
 
@@ -225,7 +225,8 @@ describe('same-stack references', () => {
   test('a cross-stack reference keeps resolving to its replacement token, not through the backend', () => {
     const app = new App();
     const producer = new Stack(app, 'Producer');
-    const consumer = new Stack(app, 'Consumer');
+    // The consumer's synthesizer writes no CloudFormation template, which a non-CloudFormation backend requires.
+    const consumer = new Stack(app, 'Consumer', { synthesizer: new class extends DefaultStackSynthesizer { public synthesize() {} }() });
     const resource = new CfnResource(producer, 'Res', { type: 'Test::Res' });
     const backend = new RecordingBackend();
     useBackend(consumer, backend);
