@@ -1,4 +1,5 @@
-import { App, Aws, CfnOutput, CfnResource, DefaultStackSynthesizer, Fn, NestedStack, Stack, Stage } from '../lib';
+import { App, Aws, CfnOutput, CfnResource, DefaultStackSynthesizer, Fn, NestedStack, Stack, Stage, StackSynthesizer } from '../lib';
+import type { IReusableStackSynthesizer } from '../lib';
 import { NoTemplateSynthesizer, ProbeBackend } from './synthesis-backend-probe';
 import type { ISynthesisBackendBeta1 } from '../lib/synthesis-backend';
 import { CloudFormationSynthesisBackendBeta1, SynthesisBackendSupportBeta1 } from '../lib/synthesis-backend';
@@ -125,6 +126,23 @@ describe('the backend stack synthesizer', () => {
     const stack = new Stack(app, 'Stack', { synthesisBackendBeta1: new ProbeBackend('stack') });
 
     expect(stack.synthesizer).not.toBeInstanceOf(NoTemplateSynthesizer);
+  });
+
+  test('fails at stack creation when the nominated synthesizer is not reusable', () => {
+    // A JS-implemented backend can nominate any IStackSynthesizer; one without reusableBind would be
+    // bound in place, the same instance for every stack on the backend.
+    class InPlaceSynthesizer extends StackSynthesizer {
+      public addFileAsset(): any { return undefined; }
+      public addDockerImageAsset(): any { return undefined; }
+      public synthesize() { }
+    }
+    const backend = new ProbeBackend('test:probe', { stackSynthesizer: new InPlaceSynthesizer() as unknown as IReusableStackSynthesizer });
+    const app = new App({ synthesisBackendBeta1: backend });
+
+    expect(() => new Stack(app, 'Stack')).toThrow(
+      "Stack 'Stack' would use the stack synthesizer nominated by the synthesis backend 'test:probe', but that synthesizer has no 'reusableBind' method",
+    );
+    expect(() => new Stack(app, 'Explicit', { synthesizer: new DefaultStackSynthesizer() })).not.toThrow();
   });
 });
 
