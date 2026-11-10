@@ -1,5 +1,6 @@
 import type { Construct } from 'constructs';
 import { CfnElement } from './cfn-element';
+import { backendOf } from './private/synthesis-backend';
 import type { IResolvable, IResolveContext } from './resolvable';
 
 export interface CfnConditionProps {
@@ -48,8 +49,8 @@ export class CfnCondition extends CfnElement implements ICfnConditionExpression,
   /**
    * Synthesizes the condition.
    */
-  public resolve(_context: IResolveContext): any {
-    return { Condition: this.logicalId };
+  public resolve(context: IResolveContext): any {
+    return backendOf(context.scope).resolveCondition(this, context);
   }
 }
 
