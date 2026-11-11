@@ -154,9 +154,9 @@ describe('a non-CloudFormation backend with a CloudFormation synthesizer', () =>
     expect(() => app.synth()).toThrow(/Stack 'Stack' uses the synthesis backend 'test:probe'/);
   });
 
-  test('fails for a NestedStack that inherits the backend, even when the parent has its own synthesizer', () => {
-    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', { stackSynthesizer: new NoTemplateSynthesizer() }) });
-    const parent = new Stack(app, 'Parent');
+  test('fails for a NestedStack on a backend that nominates no synthesizer, even when the parent has its own', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe') });
+    const parent = new Stack(app, 'Parent', { synthesizer: new NoTemplateSynthesizer() });
     new NestedStack(parent, 'Nested');
 
     expect(() => app.synth()).toThrow(/Stack 'Parent\/Nested' uses the synthesis backend 'test:probe'/);

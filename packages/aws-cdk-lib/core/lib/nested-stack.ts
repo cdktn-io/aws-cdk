@@ -12,10 +12,12 @@ import { Box } from './helpers-internal/box';
 import { Lazy } from './lazy';
 import { Names } from './names';
 import { NESTED_STACK_TYPE, STACK_TYPE } from './private/core-construct-finders';
+import { CLOUDFORMATION_BACKEND, backendOf } from './private/synthesis-backend';
 import { RemovalPolicy } from './removal-policy';
 import type { IResolveContext } from './resolvable';
 import { Stack } from './stack';
-import { NestedStackSynthesizer } from './stack-synthesizers';
+import { NestedStackSynthesizer, isReusableStackSynthesizer } from './stack-synthesizers';
+import type { IStackSynthesizer } from './stack-synthesizers';
 import { Token } from './token';
 import * as cxapi from '../../cx-api';
 import { lit } from './private/literal-string';
@@ -107,6 +109,8 @@ export interface NestedStackProps {
  * nested stack will automatically be translated to stack parameters and
  * outputs.
  *
+ * On a non-CloudFormation synthesis backend no template asset is added, and if the backend
+ * nominates a stack synthesizer, the nested stack is bound to it (with `nested` true) instead.
  */
 export class NestedStack extends Stack {
   /**
@@ -151,8 +155,9 @@ export class NestedStack extends Stack {
     this.resource = new CfnStack(parentScope, `${id}.NestedStackResource`, {
       // This value cannot be cached since it changes during the synthesis phase
       // Cannot replace token allocation with memoized getter since we are passing the value to an L1
+      // No TemplateURL at all on a non-CloudFormation backend, which uploads no template.
       // eslint-disable-next-line @cdklabs/no-unconditional-token-allocation
-      templateUrl: Token.asString(this._templateUrl.derive((url) => url || '<unresolved>')),
+      templateUrl: Token.asString(this._templateUrl.derive((url) => url || (this.onCloudFormation ? '<unresolved>' : undefined))),
       parameters: Lazy.any({ produce: () => Object.keys(this.parameters).length > 0 ? this.parameters : undefined }),
       notificationArns: props.notificationArns,
       timeoutInMinutes: props.timeout ? props.timeout.toMinutes() : undefined,
@@ -161,6 +166,13 @@ export class NestedStack extends Stack {
 
     this.nestedStackResource = this.resource;
     this.node.defaultChild = this.resource;
+
+    // A backend that nominates a stack synthesizer owns its nested stacks too: rebind to it here,
+    // where `nested` and `nestedStackParent` already answer. CloudFormation nominates none.
+    const nominated = backendOf(this).stackSynthesizer;
+    if (nominated && isReusableStackSynthesizer(nominated)) {
+      (this as { synthesizer: IStackSynthesizer }).synthesizer = nominated.reusableBind(this);
+    }
 
     // context-aware stack name: if resolved from within this stack, return AWS::StackName
     // if resolved from the outer stack, use the { Ref } of the AWS::CloudFormation::Stack resource
@@ -219,10 +231,12 @@ export class NestedStack extends Stack {
    * previously added. When this returns `true`, App will do another reference
    * rectification cycle.
    *
+   * On a non-CloudFormation synthesis backend there is no template to upload, so this adds nothing.
+   *
    * @internal
    */
   public _prepareTemplateAsset() {
-    if (this._templateUrl.get()) {
+    if (this._templateUrl.get() || !this.onCloudFormation) {
       return false;
     }
 
@@ -253,6 +267,10 @@ export class NestedStack extends Stack {
     // be resolved as cross-stack references like any other (see "multi" tests).
     this._templateUrl.set(`https://s3.${this._parentStack.region}.${this._parentStack.urlSuffix}/${templateLocation.bucketName}/${templateLocation.objectKey}`);
     return true;
+  }
+
+  private get onCloudFormation(): boolean {
+    return backendOf(this) === CLOUDFORMATION_BACKEND;
   }
 
   private contextualAttribute(innerValue: string, outerValue: string) {
