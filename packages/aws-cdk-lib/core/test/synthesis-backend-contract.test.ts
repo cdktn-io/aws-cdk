@@ -1,6 +1,8 @@
 import { execFileSync } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
-import { App, Aws, CfnResource, Stack } from '../lib';
+import { App, Aws, CfnResource, NestedStack, Stack } from '../lib';
+import type { FileAssetSource } from '../lib';
 import { NoTemplateSynthesizer, ProbeBackend, probeStack } from './synthesis-backend-probe';
 import { CloudFormationSynthesisBackendBeta1, SynthesisBackendSupportBeta1 } from '../lib/synthesis-backend';
 
@@ -113,6 +115,62 @@ describe('C7: a cross-stack reference into a backend stack', () => {
     ]);
     expect(Object.values(assembly.getStackByName('Producer').template.Outputs)).toEqual([
       { Value: { Ref: 'Res' }, Export: { Name: exportName } },
+    ]);
+  });
+});
+
+describe('a NestedStack on a backend that nominates a stack synthesizer', () => {
+  /** Records what the nominated synthesizer sees; reusableBind copies share `log` through the prototype. */
+  class RecordingSynthesizer extends NoTemplateSynthesizer {
+    public readonly log = new Array<string>();
+    public bind(stack: Stack) {
+      super.bind(stack);
+      this.log.push(`bind ${stack.node.path} nested=${stack.nested} parent=${stack.nestedStackParent?.node.path}`);
+    }
+    public addFileAsset(asset: FileAssetSource) {
+      this.log.push(`addFileAsset ${this.boundStack.node.path} ${asset.fileName}`);
+      return super.addFileAsset(asset);
+    }
+    public synthesize() {
+      this.log.push(`synthesize ${this.boundStack.node.path}`);
+    }
+  }
+
+  function setup() {
+    const synthesizer = new RecordingSynthesizer();
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', { stackSynthesizer: synthesizer }) });
+    const parent = new Stack(app, 'Parent');
+    const nested = new NestedStack(parent, 'Nested');
+    const deeper = new NestedStack(nested, 'Deeper');
+    new CfnResource(deeper, 'Res', { type: 'Test::Res' });
+    return { app, parent, nested, synthesizer };
+  }
+
+  test('binds each nested stack once it is nested, uploads no template and synthesizes children before parents', () => {
+    const { app, synthesizer } = setup();
+
+    const assembly = app.synth();
+
+    expect(synthesizer.log).toEqual([
+      'bind Parent nested=false parent=undefined',
+      'bind Parent/Nested nested=true parent=Parent',
+      'bind Parent/Nested/Deeper nested=true parent=Parent/Nested',
+      'synthesize Parent/Nested/Deeper',
+      'synthesize Parent/Nested',
+      'synthesize Parent',
+    ]);
+    expect(fs.readdirSync(assembly.directory).filter(f => f.endsWith('.template.json'))).toEqual([]);
+  });
+
+  test('the nested-stack resource keeps its parameters but carries no TemplateURL', () => {
+    const { app, parent, nested } = setup();
+    nested.setParameter('Param', 'value');
+    app.synth();
+
+    const fragment = parent.resolve(SynthesisBackendSupportBeta1.templateFragment(nested.nestedStackResource!));
+
+    expect(Object.values<any>(fragment.Resources).map(r => [r.Type, r.Properties])).toEqual([
+      ['AWS::CloudFormation::Stack', { Parameters: { Param: 'value' } }],
     ]);
   });
 });
