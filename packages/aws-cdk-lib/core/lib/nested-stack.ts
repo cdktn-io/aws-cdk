@@ -12,7 +12,7 @@ import { Box } from './helpers-internal/box';
 import { Lazy } from './lazy';
 import { Names } from './names';
 import { NESTED_STACK_TYPE, STACK_TYPE } from './private/core-construct-finders';
-import { CLOUDFORMATION_BACKEND, backendOf } from './private/synthesis-backend';
+import { cloudFormationBackend, backendOf } from './private/synthesis-backend';
 import { RemovalPolicy } from './removal-policy';
 import type { IResolveContext } from './resolvable';
 import { Stack } from './stack';
@@ -270,7 +270,7 @@ export class NestedStack extends Stack {
   }
 
   private get onCloudFormation(): boolean {
-    return backendOf(this) === CLOUDFORMATION_BACKEND;
+    return backendOf(this) === cloudFormationBackend();
   }
 
   private contextualAttribute(innerValue: string, outerValue: string) {

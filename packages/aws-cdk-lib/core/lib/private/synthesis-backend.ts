@@ -5,8 +5,13 @@ import { CloudFormationSynthesisBackendBeta1 } from '../synthesis-backend';
 
 /**
  * The default backend, today's CloudFormation behavior.
+ *
+ * Read on each call and never when this module loads: the public module may still be loading then
+ * (it reaches this one through an import cycle), which would leave the default undefined.
  */
-export const CLOUDFORMATION_BACKEND: ISynthesisBackendBeta1 = CloudFormationSynthesisBackendBeta1.INSTANCE;
+export function cloudFormationBackend(): ISynthesisBackendBeta1 {
+  return CloudFormationSynthesisBackendBeta1.INSTANCE;
+}
 
 /**
  * Where a Stack stores its explicitly selected backend (undefined in CloudFormation apps).
@@ -41,5 +46,5 @@ export function enclosingStackBackend(scope: IConstruct): ISynthesisBackendBeta1
  * that are not constructs at all, where there is no Stack and the CloudFormation backend applies.
  */
 export function backendOf(scope: IConstruct): ISynthesisBackendBeta1 {
-  return enclosingStackBackend(scope) ?? CLOUDFORMATION_BACKEND;
+  return enclosingStackBackend(scope) ?? cloudFormationBackend();
 }

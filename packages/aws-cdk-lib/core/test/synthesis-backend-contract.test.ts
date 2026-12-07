@@ -176,21 +176,47 @@ describe('a NestedStack on a backend that nominates a stack synthesizer', () => 
 });
 
 describe('module loading', () => {
-  // The package-private module reads CloudFormationSynthesisBackendBeta1.INSTANCE when it loads, so a
-  // load order that hits the cycle before the public module finished would leave the default undefined.
+  // The backend modules sit in an import cycle with Stack, App and the `Aws` pseudo parameters. A load
+  // order that reads a value of the cycle before its module finished would leave that value undefined.
   const lib = path.join(__dirname, '..', 'lib');
-  const entries = ['index', 'synthesis-backend', 'private/synthesis-backend', 'cfn-fn', 'cfn-pseudo', 'cfn-condition', 'private/cfn-reference', 'stack'];
+  const entries = [
+    'index', 'synthesis-backend', 'private/synthesis-backend', 'private/pseudo-intrinsic', 'private/cfn-reference',
+    'private/cloudformation-lang', 'cfn-fn', 'cfn-pseudo', 'cfn-condition', 'stack', 'nested-stack',
+  ];
 
-  test.each(entries)('loading %s first in a fresh process gives the one CloudFormation backend', (entry) => {
+  // The build rewrites every `require` in the emitted JavaScript to load on first use, which hides
+  // load-order defects. 'source' therefore makes `.ts` win over a built `.js` next to it.
+  const cases = entries.flatMap(entry => [[entry, 'source'], [entry, 'built']]);
+
+  test.each(cases)('loading %s first in a fresh process (%s) gives the one CloudFormation backend', (entry, mode) => {
     const script = [
       'require("ts-node/register/transpile-only");',
+      ...(mode === 'source' ? [
+        'const handlers = { ...require.extensions };',
+        'Object.keys(handlers).forEach((ext) => delete require.extensions[ext]);',
+        'Object.assign(require.extensions, { ".ts": handlers[".ts"] }, handlers);',
+      ] : []),
       `require(${JSON.stringify(path.join(lib, entry))});`,
       `const priv = require(${JSON.stringify(path.join(lib, 'private/synthesis-backend'))});`,
       `const pub = require(${JSON.stringify(path.join(lib, 'synthesis-backend'))});`,
-      'process.stdout.write(String(priv.CLOUDFORMATION_BACKEND !== undefined && priv.CLOUDFORMATION_BACKEND === pub.CloudFormationSynthesisBackendBeta1.INSTANCE));',
+      'const instance = pub.CloudFormationSynthesisBackendBeta1.INSTANCE;',
+      `const loaded = path.extname(require.resolve(${JSON.stringify(path.join(lib, entry))}));`,
+      'process.stdout.write(JSON.stringify({',
+      '  one: instance !== undefined && priv.cloudFormationBackend() === instance,',
+      '  tokenResolver: instance.tokenResolver !== undefined,',
+      '  partition: typeof require(' + JSON.stringify(path.join(lib, 'cfn-pseudo')) + ').Aws.PARTITION,',
+      '  loaded,',
+      '}));',
     ].join('\n');
 
-    expect(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' })).toEqual('true');
+    const result = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
+
+    expect(result).toEqual({
+      one: true,
+      tokenResolver: true,
+      partition: 'string',
+      loaded: mode === 'source' ? '.ts' : expect.stringMatching(/^\.(js|ts)$/),
+    });
   });
 
   test('the exported instance is the CloudFormation backend', () => {

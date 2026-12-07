@@ -1,7 +1,6 @@
 import type { IConstruct } from 'constructs';
 import type { CfnCondition } from './cfn-condition';
 import type { CfnElement } from './cfn-element';
-import { CLOUDFORMATION_TOKEN_RESOLVER, minimalCloudFormationJoin, tokenAwareStringify } from './private/cloudformation-lang';
 import { stackOf } from './private/core-construct-finders';
 import { Reference } from './reference';
 import type { IResolveContext, ITokenResolver } from './resolvable';
@@ -170,9 +169,11 @@ export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBet
   public static readonly INSTANCE: ISynthesisBackendBeta1 = new CloudFormationSynthesisBackendBeta1();
 
   public readonly backendId = 'aws-cdk:cloudformation';
-  public readonly tokenResolver: ITokenResolver = CLOUDFORMATION_TOKEN_RESOLVER;
-
   private constructor() {
+  }
+
+  public get tokenResolver(): ITokenResolver {
+    return cloudFormationLang().CLOUDFORMATION_TOKEN_RESOLVER;
   }
 
   public resolveReference(reference: ReferenceTargetBeta1, _context: IResolveContext): any {
@@ -214,8 +215,20 @@ export class CloudFormationSynthesisBackendBeta1 implements ISynthesisBackendBet
   }
 
   public stringify(obj: any, context: IResolveContext, options?: StringifyOptionsBeta1): any {
-    return tokenAwareStringify(obj, options?.space ?? 0, context);
+    return cloudFormationLang().tokenAwareStringify(obj, options?.space ?? 0, context);
   }
+}
+
+/**
+ * The CloudFormation language helpers, loaded on first use.
+ *
+ * They pull in Stack and App, which read `Aws.*` while they load. Importing them when this module
+ * loads would break any load order that starts at `cfn-pseudo`, which reaches this module first.
+ */
+function cloudFormationLang() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports,@typescript-eslint/consistent-type-imports
+  const lang: typeof import('./private/cloudformation-lang') = require('./private/cloudformation-lang');
+  return lang;
 }
 
 /**
@@ -228,7 +241,7 @@ function resolveFnJoin(delimiter: string, listOfValues: any, context: IResolveCo
     return { 'Fn::Join': [delimiter, listOfValues] };
   }
   const resolvedValues = (listOfValues as any[]).map(x => Reference.isReference(x) ? x : context.resolve(x));
-  const resolved = minimalCloudFormationJoin(delimiter, resolvedValues);
+  const resolved = cloudFormationLang().minimalCloudFormationJoin(delimiter, resolvedValues);
   if (resolved.length === 1) {
     return resolved[0];
   }

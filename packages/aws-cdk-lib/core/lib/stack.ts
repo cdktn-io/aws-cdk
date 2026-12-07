@@ -21,7 +21,7 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
-import { CLOUDFORMATION_BACKEND, STACK_BACKEND, backendOf, enclosingStackBackend } from './private/synthesis-backend';
+import { cloudFormationBackend, STACK_BACKEND, backendOf, enclosingStackBackend } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
@@ -1153,7 +1153,7 @@ export class Stack extends Construct implements ITaggable {
     const builder = session.assembly;
 
     const backend: ISynthesisBackendBeta1 | undefined = (this as any)[STACK_BACKEND];
-    if (backend && backend !== CLOUDFORMATION_BACKEND) {
+    if (backend && backend !== cloudFormationBackend()) {
       throw new ValidationError(lit`TemplateRequiresCloudFormationBackend`, `Stack '${this.node.path}' uses the synthesis backend '${backend.backendId}' but its stack synthesizer writes a CloudFormation template. Use a stack synthesizer that is meant for this backend, for example the one the backend nominates through 'stackSynthesizer'.`, this);
     }
 
