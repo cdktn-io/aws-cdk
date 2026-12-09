@@ -169,6 +169,96 @@ describe('the backend stack synthesizer', () => {
   });
 });
 
+describe('an explicit synthesizer prop on a backend that nominates one', () => {
+  /** Records what `requestedStackSynthesizer` answers while each stack binds it. */
+  class RecordingSynthesizer extends NoTemplateSynthesizer {
+    public readonly seen = new Array<[string, unknown]>();
+    public reusableBind(stack: Stack) {
+      this.seen.push([stack.node.path, SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)]);
+      return super.reusableBind(stack);
+    }
+  }
+
+  test('is readable from the nominated synthesizer while it binds the stack', () => {
+    const nominated = new RecordingSynthesizer();
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: nominated }) });
+    const explicit = new DefaultStackSynthesizer({ qualifier: 'custom' });
+    new Stack(app, 'Explicit', { synthesizer: explicit });
+    new Stack(app, 'Plain');
+
+    expect(nominated.seen).toEqual([['Explicit', explicit], ['Plain', undefined]]);
+  });
+
+  test('is not bound, so one instance can be requested by several stacks', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: new NoTemplateSynthesizer() }) });
+    const explicit = new DefaultStackSynthesizer();
+    const a = new Stack(app, 'A', { synthesizer: explicit });
+    const b = new Stack(app, 'B', { synthesizer: explicit });
+
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(a)).toBe(explicit);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(b)).toBe(explicit);
+    expect(explicit.bootstrapQualifier).toBeUndefined();
+  });
+
+  test('no longer fails at synthesis with a CloudFormation synthesizer: the backend owns the stack', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe', { stackSynthesizer: new NoTemplateSynthesizer() }) });
+    new Stack(app, 'Stack', { synthesizer: new DefaultStackSynthesizer() });
+
+    const assembly = app.synth();
+
+    expect(assembly.tryGetArtifact('Stack')).toBeUndefined();
+  });
+
+  test('is handed over for a stack under a Stage whose backend nominates the synthesizer', () => {
+    const nominated = new NoTemplateSynthesizer();
+    const app = new App();
+    const stage = new Stage(app, 'Stage', { synthesisBackendBeta1: new ProbeBackend('stage', { stackSynthesizer: nominated }) });
+    const explicit = new DefaultStackSynthesizer();
+    const stack = new Stack(stage, 'Stack', { synthesizer: explicit });
+
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(nominated);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)).toBe(explicit);
+  });
+
+  test('is bound as before on a stack or Stage pinned to CloudFormation in such an app', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: new NoTemplateSynthesizer() }) });
+    const pinnedStage = new Stage(app, 'Pinned', { synthesisBackendBeta1: CloudFormationSynthesisBackendBeta1.INSTANCE });
+    const onStack = new DefaultStackSynthesizer();
+    const onStage = new DefaultStackSynthesizer();
+    const stack = new Stack(app, 'Stack', { synthesisBackendBeta1: CloudFormationSynthesisBackendBeta1.INSTANCE, synthesizer: onStack });
+    const inStage = new Stack(pinnedStage, 'Stack', { synthesizer: onStage });
+
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(onStack);
+    expect(Object.getPrototypeOf(inStage.synthesizer)).toBe(onStage);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)).toBeUndefined();
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(inStage)).toBeUndefined();
+  });
+
+  test('a NestedStack under a stack with a requested synthesizer is rebound to the nominated one', () => {
+    const nominated = new NoTemplateSynthesizer();
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: nominated }) });
+    const explicit = new DefaultStackSynthesizer();
+    const parent = new Stack(app, 'Parent', { synthesizer: explicit });
+    const nested = new NestedStack(parent, 'Nested');
+
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(parent)).toBe(explicit);
+    expect(Object.getPrototypeOf(nested.synthesizer)).toBe(nominated);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(nested)).toBeUndefined();
+  });
+});
+
+describe('an explicit synthesizer prop without a backend', () => {
+  test('is bound as before, and nothing is recorded as requested', () => {
+    const app = new App();
+    const explicit = new DefaultStackSynthesizer();
+    const stack = new Stack(app, 'Stack', { synthesizer: explicit });
+
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(explicit);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)).toBeUndefined();
+    expect(app.synth().getStackByName('Stack').template).toBeDefined();
+  });
+});
+
 describe('a non-CloudFormation backend with a CloudFormation synthesizer', () => {
   test('fails at synthesis naming the backend and the stack', () => {
     const app = new App({ synthesisBackendBeta1: new ProbeBackend('test:probe') });
