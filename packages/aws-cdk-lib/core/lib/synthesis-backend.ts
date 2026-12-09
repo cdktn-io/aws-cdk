@@ -282,7 +282,8 @@ export class SynthesisBackendSupportBeta1 {
    * The `synthesizer` this stack passed, when its backend nominates a stack synthesizer and binds that one instead.
    *
    * Read it in the nominated synthesizer's `reusableBind` to honour its settings or refuse it.
-   * Undefined when the stack passed none, and for a NestedStack.
+   * Undefined when the stack passed none, and for an inner stack a library renders itself (a NestedStack,
+   * a servicecatalog ProductStack), whose own synthesizer is bound.
    */
   public static requestedStackSynthesizer(stack: Stack): IStackSynthesizer | undefined {
     return (stack as any)[STACK_REQUESTED_SYNTHESIZER];

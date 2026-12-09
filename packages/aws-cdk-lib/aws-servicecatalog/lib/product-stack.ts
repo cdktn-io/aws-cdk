@@ -13,6 +13,7 @@ import type { IBox } from '../../core/lib/helpers-internal';
 import { Box } from '../../core/lib/helpers-internal';
 import { noBoxStackTraces } from '../../core/lib/no-box-stack-traces';
 import { lit } from '../../core/lib/private/literal-string';
+import { innerStackSynthesizer } from '../../core/lib/private/synthesis-backend';
 
 /**
  * Product stack props.
@@ -88,13 +89,13 @@ export class ProductStack extends cdk.Stack {
     super(scope, id, {
       analyticsReporting: props.analyticsReporting,
       description: props.description,
-      synthesizer: new ProductStackSynthesizer({
+      synthesizer: innerStackSynthesizer(new ProductStackSynthesizer({
         parentStack,
         assetBucket: props.assetBucket,
         serverSideEncryption: props.serverSideEncryption,
         serverSideEncryptionAwsKmsKeyId: props.serverSideEncryptionAwsKmsKeyId,
         memoryLimit: props.memoryLimit,
-      }),
+      })),
     });
 
     this._parentStack = parentStack;

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as sns from '../../aws-sns';
-import { App, Stack } from '../../core';
+import { App, Stack, SynthesisBackendSupportBeta1 } from '../../core';
 import { NoTemplateSynthesizer, ProbeBackend } from '../../core/test/synthesis-backend-probe';
 import * as servicecatalog from '../lib';
 
@@ -18,6 +18,9 @@ describe('a ProductStack in an app with a non-CloudFormation synthesis backend',
       owner: 'o',
       productVersions: [{ productVersionName: 'v1', cloudFormationTemplate: servicecatalog.CloudFormationTemplate.fromProductStack(productStack) }],
     });
+
+    // Its ProductStackSynthesizer is bound as is, not handed to the nominated synthesizer.
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(productStack)).toBeUndefined();
 
     const assembly = app.synth();
     const template = JSON.parse(fs.readFileSync(path.join(assembly.directory, productStack.templateFile), 'utf8'));

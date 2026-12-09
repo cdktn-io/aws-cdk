@@ -12,7 +12,7 @@ import { Box } from './helpers-internal/box';
 import { Lazy } from './lazy';
 import { Names } from './names';
 import { NESTED_STACK_TYPE, STACK_TYPE } from './private/core-construct-finders';
-import { cloudFormationBackend, backendOf } from './private/synthesis-backend';
+import { cloudFormationBackend, backendOf, innerStackSynthesizer } from './private/synthesis-backend';
 import { RemovalPolicy } from './removal-policy';
 import type { IResolveContext } from './resolvable';
 import { Stack } from './stack';
@@ -135,7 +135,7 @@ export class NestedStack extends Stack {
 
     super(scope, id, {
       env: { account: parentStack.account, region: parentStack.region },
-      synthesizer: new NestedStackSynthesizer(parentStack.synthesizer),
+      synthesizer: innerStackSynthesizer(new NestedStackSynthesizer(parentStack.synthesizer)),
       description: props.description,
       crossRegionReferences: parentStack._crossRegionReferences,
       suppressTemplateIndentation: props.suppressTemplateIndentation,

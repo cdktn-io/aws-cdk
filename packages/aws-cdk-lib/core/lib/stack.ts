@@ -21,7 +21,7 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
-import { cloudFormationBackend, STACK_BACKEND, STACK_REQUESTED_SYNTHESIZER, backendOf, enclosingStackBackend } from './private/synthesis-backend';
+import { cloudFormationBackend, STACK_BACKEND, STACK_REQUESTED_SYNTHESIZER, backendOf, enclosingStackBackend, isInnerStackSynthesizer } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
@@ -571,8 +571,9 @@ export class Stack extends Construct implements ITaggable {
     (this as any)[STACK_BACKEND] = backend;
 
     // A backend that nominates a synthesizer owns its stacks: an explicit one is handed to the nominated one.
-    // Not the NestedStackSynthesizer a NestedStack passes: NestedStack rebinds once `nested` answers.
-    const handedOver = !!props.synthesizer && !!backend?.stackSynthesizer && !(props.synthesizer instanceof NestedStackSynthesizer);
+    // Not the synthesizer of an inner stack a library renders itself: a NestedStack rebinds once `nested`
+    // answers, and a servicecatalog ProductStack writes its own template.
+    const handedOver = !!props.synthesizer && !!backend?.stackSynthesizer && !isInnerStackSynthesizer(props.synthesizer);
     (this as any)[STACK_REQUESTED_SYNTHESIZER] = handedOver ? props.synthesizer : undefined;
     const explicitSynthesizer = handedOver ? undefined : props.synthesizer;
 
@@ -2028,7 +2029,7 @@ import { Names } from './names';
 import { Reference } from './reference';
 import type { IResolvable } from './resolvable';
 import type { IStackSynthesizer, ISynthesisSession } from './stack-synthesizers';
-import { DefaultStackSynthesizer, LegacyStackSynthesizer, NestedStackSynthesizer, BOOTSTRAP_QUALIFIER_CONTEXT, isReusableStackSynthesizer } from './stack-synthesizers';
+import { DefaultStackSynthesizer, LegacyStackSynthesizer, BOOTSTRAP_QUALIFIER_CONTEXT, isReusableStackSynthesizer } from './stack-synthesizers';
 import { StringSpecializer } from './helpers-internal/string-specializer';
 import { Stage } from './stage';
 import type { ITaggable } from './tag-manager';
