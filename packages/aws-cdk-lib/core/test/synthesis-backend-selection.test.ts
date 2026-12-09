@@ -113,12 +113,33 @@ describe('the backend stack synthesizer', () => {
     expect(Object.getPrototypeOf(stack.synthesizer)).toBe(nominated);
   });
 
-  test('loses to an explicit synthesizer prop', () => {
-    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: new NoTemplateSynthesizer() }) });
+  test('wins over an explicit synthesizer prop, which it can read as the requested synthesizer', () => {
+    const nominated = new NoTemplateSynthesizer();
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: nominated }) });
     const explicit = new DefaultStackSynthesizer();
     const stack = new Stack(app, 'Stack', { synthesizer: explicit });
 
+    expect(Object.getPrototypeOf(stack.synthesizer)).toBe(nominated);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)).toBe(explicit);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(new Stack(app, 'Plain'))).toBeUndefined();
+  });
+
+  test('an explicit synthesizer prop is bound as before on a backend that nominates none', () => {
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app') });
+    const explicit = new NoTemplateSynthesizer();
+    const stack = new Stack(app, 'Stack', { synthesizer: explicit });
+
     expect(Object.getPrototypeOf(stack.synthesizer)).toBe(explicit);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(stack)).toBeUndefined();
+  });
+
+  test('a NestedStack is rebound to the nominated synthesizer and has no requested synthesizer', () => {
+    const nominated = new NoTemplateSynthesizer();
+    const app = new App({ synthesisBackendBeta1: new ProbeBackend('app', { stackSynthesizer: nominated }) });
+    const nested = new NestedStack(new Stack(app, 'Parent'), 'Nested');
+
+    expect(Object.getPrototypeOf(nested.synthesizer)).toBe(nominated);
+    expect(SynthesisBackendSupportBeta1.requestedStackSynthesizer(nested)).toBeUndefined();
   });
 
   test('the backend of a Stack prop supplies the synthesizer, not the App backend', () => {
@@ -142,7 +163,9 @@ describe('the backend stack synthesizer', () => {
     expect(() => new Stack(app, 'Stack')).toThrow(
       "Stack 'Stack' would use the stack synthesizer nominated by the synthesis backend 'test:probe', but that synthesizer has no 'reusableBind' method",
     );
-    expect(() => new Stack(app, 'Explicit', { synthesizer: new DefaultStackSynthesizer() })).not.toThrow();
+    expect(() => new Stack(app, 'Explicit', { synthesizer: new DefaultStackSynthesizer() })).toThrow(
+      "Stack 'Explicit' would use the stack synthesizer nominated by the synthesis backend 'test:probe', but that synthesizer has no 'reusableBind' method",
+    );
   });
 });
 

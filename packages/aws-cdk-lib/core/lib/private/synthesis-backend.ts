@@ -19,6 +19,11 @@ export function cloudFormationBackend(): ISynthesisBackendBeta1 {
 export const STACK_BACKEND = Symbol.for('@aws-cdk/core.Stack.synthesisBackend');
 
 /**
+ * Where a Stack stores the `synthesizer` it passed when its backend nominates one, which is bound instead.
+ */
+export const STACK_REQUESTED_SYNTHESIZER = Symbol.for('@aws-cdk/core.Stack.requestedSynthesizer');
+
+/**
  * The explicitly selected backend of the nearest Stack enclosing the given scope, if any.
  *
  * Walks up from the scope and stops at the first Stack (whose own selection, possibly undefined,

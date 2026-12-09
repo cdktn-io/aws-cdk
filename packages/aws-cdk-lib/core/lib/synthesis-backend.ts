@@ -2,10 +2,11 @@ import type { IConstruct } from 'constructs';
 import type { CfnCondition } from './cfn-condition';
 import type { CfnElement } from './cfn-element';
 import { stackOf } from './private/core-construct-finders';
+import { STACK_REQUESTED_SYNTHESIZER } from './private/synthesis-backend';
 import { Reference } from './reference';
 import type { IResolveContext, ITokenResolver } from './resolvable';
 import type { Stack } from './stack';
-import type { IReusableStackSynthesizer } from './stack-synthesizers/types';
+import type { IReusableStackSynthesizer, IStackSynthesizer } from './stack-synthesizers/types';
 import { Token } from './token';
 import type { ResolutionTypeHint } from './type-hints';
 import type * as cloud_assembly_schema from '../../cloud-assembly-schema';
@@ -107,8 +108,9 @@ export interface ISynthesisBackendBeta1 {
   readonly tokenResolver: ITokenResolver;
 
   /**
-   * Stack synthesizer for stacks on this backend that pass no explicit `synthesizer`.
-   * Takes precedence over AppProps.defaultStackSynthesizer.
+   * Stack synthesizer for every stack on this backend.
+   * Takes precedence over AppProps.defaultStackSynthesizer and over a Stack's explicit `synthesizer`,
+   * which it reads with `SynthesisBackendSupportBeta1.requestedStackSynthesizer` and honours or refuses.
    *
    * @default - normal selection
    */
@@ -274,6 +276,16 @@ export class SynthesisBackendSupportBeta1 {
   public static missingContext(stack: Stack): cloud_assembly_schema.MissingContext[] {
     // Entries are plain JSON (they are written to manifest.json as is), so a JSON copy is exact.
     return JSON.parse(JSON.stringify((stack as any)._missingContext));
+  }
+
+  /**
+   * The `synthesizer` this stack passed, when its backend nominates a stack synthesizer and binds that one instead.
+   *
+   * Read it in the nominated synthesizer's `reusableBind` to honour its settings or refuse it.
+   * Undefined when the stack passed none, and for a NestedStack.
+   */
+  public static requestedStackSynthesizer(stack: Stack): IStackSynthesizer | undefined {
+    return (stack as any)[STACK_REQUESTED_SYNTHESIZER];
   }
 
   private constructor() {
