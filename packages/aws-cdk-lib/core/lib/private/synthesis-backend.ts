@@ -19,6 +19,29 @@ export function cloudFormationBackend(): ISynthesisBackendBeta1 {
 export const STACK_BACKEND = Symbol.for('@aws-cdk/core.Stack.synthesisBackend');
 
 /**
+ * Where a Stack stores the `synthesizer` it passed when its backend nominates one, which is bound instead.
+ */
+export const STACK_REQUESTED_SYNTHESIZER = Symbol.for('@aws-cdk/core.Stack.requestedSynthesizer');
+
+const INNER_STACK_SYNTHESIZER = Symbol.for('@aws-cdk/core.innerStackSynthesizer');
+
+/**
+ * Marks the synthesizer a library passes for an inner stack it renders itself (NestedStack, ProductStack):
+ * a Stack binds it as is, and never hands it to the synthesizer its backend nominates.
+ */
+export function innerStackSynthesizer<T extends object>(synthesizer: T): T {
+  Object.defineProperty(synthesizer, INNER_STACK_SYNTHESIZER, { value: true });
+  return synthesizer;
+}
+
+/**
+ * Whether the synthesizer was marked with `innerStackSynthesizer`.
+ */
+export function isInnerStackSynthesizer(synthesizer: object): boolean {
+  return INNER_STACK_SYNTHESIZER in synthesizer;
+}
+
+/**
  * The explicitly selected backend of the nearest Stack enclosing the given scope, if any.
  *
  * Walks up from the scope and stops at the first Stack (whose own selection, possibly undefined,

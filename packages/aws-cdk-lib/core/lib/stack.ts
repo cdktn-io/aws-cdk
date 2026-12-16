@@ -21,7 +21,7 @@ import { PERMISSIONS_BOUNDARY_CONTEXT_KEY } from './permissions-boundary';
 import { CLOUDFORMATION_TOKEN_RESOLVER, CloudFormationLang } from './private/cloudformation-lang';
 import { LogicalIDs } from './private/logical-id';
 import { resolve } from './private/resolve';
-import { cloudFormationBackend, STACK_BACKEND, backendOf, enclosingStackBackend } from './private/synthesis-backend';
+import { cloudFormationBackend, STACK_BACKEND, STACK_REQUESTED_SYNTHESIZER, backendOf, enclosingStackBackend, isInnerStackSynthesizer } from './private/synthesis-backend';
 import { makeUniqueId } from './private/uniqueid';
 import type { IPropertyInjector } from './prop-injectors';
 import { PropertyInjectors } from './prop-injectors';
@@ -168,7 +168,9 @@ export interface StackProps {
    * The synthesis backend that renders references, intrinsic functions, conditions and pseudo
    * parameters for this stack.
    *
-   * A backend's own `stackSynthesizer`, if it has one, is used when no `synthesizer` is passed.
+   * A backend's own `stackSynthesizer`, if it has one, is used for every stack on the backend: an
+   * explicit `synthesizer` is then handed to it (`SynthesisBackendSupportBeta1.requestedStackSynthesizer`),
+   * and it honours or refuses that synthesizer.
    * Pass `CloudFormationSynthesisBackendBeta1.INSTANCE` to pin a stack to CloudFormation in an app
    * whose backend is something else.
    *
@@ -568,12 +570,19 @@ export class Stack extends Construct implements ITaggable {
       ?? this.node.tryGetContext(PRIVATE_CONTEXT_SYNTHESIS_BACKEND);
     (this as any)[STACK_BACKEND] = backend;
 
+    // A backend that nominates a synthesizer owns its stacks: an explicit one is handed to the nominated one.
+    // Not the synthesizer of an inner stack a library renders itself: a NestedStack rebinds once `nested`
+    // answers, and a servicecatalog ProductStack writes its own template.
+    const handedOver = !!props.synthesizer && !!backend?.stackSynthesizer && !isInnerStackSynthesizer(props.synthesizer);
+    (this as any)[STACK_REQUESTED_SYNTHESIZER] = handedOver ? props.synthesizer : undefined;
+    const explicitSynthesizer = handedOver ? undefined : props.synthesizer;
+
     // A nominated synthesizer is shared by every stack on the backend, so it must bind per stack.
-    if (!props.synthesizer && backend?.stackSynthesizer && !isReusableStackSynthesizer(backend.stackSynthesizer)) {
-      throw new ValidationError(lit`SynthesisBackendSynthesizerNotReusable`, `Stack '${this.node.path}' would use the stack synthesizer nominated by the synthesis backend '${backend.backendId}', but that synthesizer has no 'reusableBind' method; the same instance would be bound to every stack on the backend. Nominate an IReusableStackSynthesizer, or pass 'synthesizer' to this stack.`, this);
+    if (!explicitSynthesizer && backend?.stackSynthesizer && !isReusableStackSynthesizer(backend.stackSynthesizer)) {
+      throw new ValidationError(lit`SynthesisBackendSynthesizerNotReusable`, `Stack '${this.node.path}' would use the stack synthesizer nominated by the synthesis backend '${backend.backendId}', but that synthesizer has no 'reusableBind' method; the same instance would be bound to every stack on the backend. Nominate an IReusableStackSynthesizer.`, this);
     }
 
-    const synthesizer = (props.synthesizer
+    const synthesizer = (explicitSynthesizer
       ?? backend?.stackSynthesizer
       ?? this.node.tryGetContext(PRIVATE_CONTEXT_DEFAULT_STACK_SYNTHESIZER)
       ?? (newStyleSynthesisContext ? new DefaultStackSynthesizer() : new LegacyStackSynthesizer()));
